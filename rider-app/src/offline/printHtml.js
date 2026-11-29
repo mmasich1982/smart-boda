@@ -25,11 +25,22 @@ export function printHtmlInFrame(html, { doc = typeof document !== 'undefined' ?
   });
 }
 
-/** Make the statement a PDF the person can keep or share, whatever the platform. */
-export async function printHtmlDocument(html, { title = 'Statement' } = {}) {
+const mmToPt = (mm) => Math.round((mm * 72 / 25.4) * 100) / 100;
+
+/** The options expo-print needs for a document that has its own page: its size on both phones and, on iOS only (expo-print ignores them elsewhere and Android reads the
+ *  CSS @page margins), its margins. Documents that give no `page` are printed exactly as before. */
+export function printOptionsFor(html, page, os = Platform.OS) {
+  if (!page) return { html };
+  const o = { html, width: page.widthPt, height: page.heightPt };
+  if (os === 'ios' && page.marginsMm) o.margins = { top: mmToPt(page.marginsMm.top), right: mmToPt(page.marginsMm.right), bottom: mmToPt(page.marginsMm.bottom), left: mmToPt(page.marginsMm.left) };
+  return o;
+}
+
+/** Make the statement a PDF the person can keep or share, whatever the platform. `page` (optional): { widthPt, heightPt, marginsMm } for a document with its own page. */
+export async function printHtmlDocument(html, { title = 'Statement', page = null } = {}) {
   if (Platform.OS === 'web') return printHtmlInFrame(html);
   const Print = require('expo-print'), Sharing = require('expo-sharing');
-  const { uri } = await Print.printToFileAsync({ html });
+  const { uri } = await Print.printToFileAsync(printOptionsFor(html, page));
   if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(uri, { mimeType: 'application/pdf', UTI: 'com.adobe.pdf', dialogTitle: `${PROVIDER_NAME} · ${title}` });
   return { uri };
 }

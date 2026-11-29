@@ -175,8 +175,10 @@ export function statementFee(fromDay, nowMs = Date.now(), tiers = DEFAULT_STATEM
 
 
 // ---------------------------------------------------------------------------------------------- the dates of an OLDER statement request
-/** The dates the calendar offers for an older statement: From and To are both on or after one year ago and on or before the day BEFORE the 3 months kept on the phone
- *  (on 22 Nov 2026: from 22 Nov 2025 to 31 Jul 2026). */
+/** The dates the calendar offers for an older statement.
+ *  FROM: on or after one year ago and on or before the day BEFORE the 3 months kept on the phone (on 28 Nov 2026: 28 Nov 2025 to 31 Jul 2026), `min` to `max`.
+ *  TO (release 4.2): from the From date up to TODAY, `toMax`. The last 3 months are already on the server, so the Smart Bizna Admin can include them; only the
+ *  FROM date must be older than the 3 months (otherwise the whole period is made on the phone). */
 export function olderDateBounds(nowMs = Date.now()) {
   const n = new Date(nowMs + R.EAT_MS);
   const y = n.getUTCFullYear() - 1, m = n.getUTCMonth(), d = n.getUTCDate();
@@ -185,5 +187,5 @@ export function olderDateBounds(nowMs = Date.now()) {
   const min = `${y}-${pad2(m + 1)}-${pad2(Math.min(d, lastOfThatMonth))}`;
   const windowStart = R.eatDateString(R.retentionCutoffMs(nowMs));
   const max = R.eatDateString(R.toMs(`${windowStart}T00:00:00+03:00`) - 86400000);
-  return { min, max, windowStart };
+  return { min, max, toMax: R.eatDateString(nowMs), windowStart };
 }

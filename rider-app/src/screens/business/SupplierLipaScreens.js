@@ -3,7 +3,8 @@
 //   Lipa Later Details (opened from Record Purchase when Lipa Later is chosen) -> Lipa Later Suppliers Report -> Record Payment -> Ageing Report.
 // A Lipa Later purchase is OWED, not a cost, until the supplier is paid; each payment made is the cost (see businessReportUtils.js). Saved on the phone
 // first and queued for the business's own server routes (/business/lipa-later/supplier-payments). Everything here needs the Purchases permission.
-// Back links: from the Home tile the report goes back to Home; after saving a Lipa Later purchase it goes back to Business Purchases.
+// Back links: from the Home tile the report goes back to Home; after saving a Lipa Later purchase it goes back to Business Purchases; from the tile on Record
+// Purchase (release 4.2) it goes back to Record Purchase. The target travels through Record Payment and the Ageing Report and back.
 import AgeingReport from './AgeingReport';
 import RejectedPaymentsNotice from '../../components/RejectedPaymentsNotice';
 import { groupAgeing } from '../../utils/ageingGroups';
@@ -19,7 +20,7 @@ import { isAmountLocked, defaultAmount, amountHint, amountToSave, validatePaymen
 
 const say = (e) => (e instanceof BusinessRuleError ? e.message : 'Something went wrong. Please try again.');
 const backTarget = (route) => (route.params && route.params.back) || 'BusinessHome';
-const backLabel = (target) => (target === 'BusinessPurchases' ? '← Purchases' : '← Home');
+const backLabel = (target) => (target === 'BusinessPurchases' ? '← Purchases' : target === 'RecordPurchase' ? '← Record Purchase' : '← Home');
 
 // ------------------------------------------------------------------------------------------ Lipa Later Details
 export function SupplierLipaDetailsScreen({ navigation, route }) {

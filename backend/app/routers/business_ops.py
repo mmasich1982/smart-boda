@@ -779,8 +779,8 @@ def create_statement_request(body: StatementReqIn, rider=Depends(get_current_rid
         raise HTTPException(422, "The period cannot be in the future.")
     from app.services import business_daily_service as daily
     cutoff = window_cutoff(today)                       # the 1st of the month 3 months back: from here on, statements are made in the app
-    if body.period_from >= cutoff or body.period_to >= cutoff:
-        raise HTTPException(422, {"code": "WITHIN_WINDOW", "message": "This period includes the last 3 months. You can generate it yourself in the app."})
+    if body.period_from >= cutoff:                      # RELEASE 4.2: only FROM must be older than the 3 months; TO may run up to today (the rows and today's lines are on the server)
+        raise HTTPException(422, {"code": "WITHIN_WINDOW", "message": f"The From date must be before {cutoff.isoformat()}. A period that starts inside the last 3 months is made in the app: choose This Month, Last Month, Last 2 Months or Last 3 Months."})
     fee = daily.fee_for(db, body.period_from, today)
     if not fee["available"]:
         raise HTTPException(422, {"code": "NOT_AVAILABLE", "message": "Statements are kept for one year. The From date cannot be more than one year ago."})

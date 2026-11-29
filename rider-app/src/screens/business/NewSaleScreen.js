@@ -9,6 +9,8 @@
 //   2. a hero card with today's Sales/Service Total and the number of sales made today (the same two figures as Home: the whole business for the Owner,
 //      the person's own for a Sales/Service Person), already including the sale just saved,
 //   3. shortcut icons to Purchases and Expenses (only the ones the person may open), which open the Record screens directly.
+// RELEASE 4.2: directly ABOVE those shortcut icons sits a full-width "Lipa Later Customers Report" tile, so a customer who comes back to repay can be served
+// without going Home. The report's back link brings the person back here (back target 'NewSale'); a half-keyed sale is kept as a draft meanwhile.
 import React, { useState } from 'react';
 import { Alert, Text, View } from 'react-native';
 import { Screen, BackLink, Title, Sub, Card, Row, Tabs, Field, Btn, Hint, Banner, ShortcutBar, s, C } from './BizUI';
@@ -16,7 +18,7 @@ import BizDateField from './BizDateField';
 import BizCalculator from './BizCalculator';
 import store, { BusinessRuleError } from '../../offline/businessRepository';
 import { useBizDraft, useBizData, useBusinessProfile } from '../../hooks/useBusiness';
-import useShortcuts from '../../hooks/useShortcuts';
+import useShortcuts, { useReportTiles } from '../../hooks/useShortcuts';
 import { useTimedMessage, SAVED_MESSAGE_MS } from '../../hooks/useTimedMessage';
 import { kes, defaultDueDate } from '../../utils/businessFormat';
 
@@ -48,6 +50,7 @@ export default function NewSaleScreen({ navigation }) {
   const { profile } = useBusinessProfile();
   const { data: today, reload } = useBizData(() => store.homeToday(), [profile && profile.role]);
   const shortcuts = useShortcuts('sale');
+  const reportTile = useReportTiles('sale');            // the Lipa Later Customers Report tile
   const owner = !!profile && profile.role === 'OWNER';
 
   const save = async () => {
@@ -85,6 +88,7 @@ export default function NewSaleScreen({ navigation }) {
         <View testID="saved-notice" accessibilityRole="alert" accessibilityLiveRegion="polite"><Banner tone="green" text={saved.message} /></View>
       ) : !(total > 0) ? <Hint>Enter an amount on the calculator first.</Hint> : null}
       <TodayHero owner={owner} today={today} />
+      <ShortcutBar items={reportTile} onGo={(route) => navigation.navigate(route, reportTile[0].params)} />
       <ShortcutBar items={shortcuts} onGo={(route) => navigation.navigate(route)} />
     </Screen>
   );

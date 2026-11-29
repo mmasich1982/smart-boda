@@ -4,6 +4,8 @@
 // person (the navigator guard and the server's 403 enforce it). Everything saves on the phone first and is queued.
 // SHORTCUTS (enhancement): the hubs and the record screens carry shortcut icons to the other two screens (Purchases: Sale/Service + Expenses; Expenses:
 // Sale/Service + Purchases), only the ones the person may open. They open the record screens directly (utils/businessShortcuts.js).
+// RELEASE 4.2: Record Purchase also carries a full-width "Lipa Later Suppliers Report" tile directly above its shortcut icons, so a supplier who is paid what the
+// business owes can be handled without going Home. The report's back link brings the person back to Record Purchase (back target 'RecordPurchase').
 import React, { useState } from 'react';
 import { Alert, Text } from 'react-native';
 import { Screen, BackLink, Title, Sub, Card, Row, Field, Btn, Tabs, Section, Empty, Hint, ShortcutBar, s, C } from './BizUI';
@@ -12,7 +14,7 @@ import { EXPENSE_TYPES } from '../../utils/businessLists';
 import BizCalculator from './BizCalculator';
 import store, { BusinessRuleError } from '../../offline/businessRepository';
 import { useBizDraft } from '../../hooks/useBusiness';
-import useShortcuts from '../../hooks/useShortcuts';
+import useShortcuts, { useReportTiles } from '../../hooks/useShortcuts';
 import { kes, defaultDueDate } from '../../utils/businessFormat';
 import BizDateField from './BizDateField';
 
@@ -48,6 +50,7 @@ export function RecordPurchaseScreen({ navigation }) {
   const upd = (patch) => draft.setValue((d) => ({ ...d, ...patch }));
   const lipa = pm === 'LIPA_LATER';
   const shortcuts = useShortcuts('purchase');
+  const reportTile = useReportTiles('purchase');       // the Lipa Later Suppliers Report tile (needs the Purchases permission, like the Home tile)
   const save = async () => {
     if (busy) return;
     setBusy(true);
@@ -77,6 +80,7 @@ export function RecordPurchaseScreen({ navigation }) {
       ) : null}
       <Btn label="Save Purchase →" onPress={save} disabled={busy || !(total > 0)} />
       {!(total > 0) ? <Hint>Enter the purchase amount on the calculator first.</Hint> : null}
+      <ShortcutBar items={reportTile} onGo={(route) => navigation.navigate(route, reportTile[0].params)} />
       <ShortcutBar items={shortcuts} onGo={(route) => navigation.navigate(route)} />
     </Screen>
   );

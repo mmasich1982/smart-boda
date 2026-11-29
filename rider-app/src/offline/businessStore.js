@@ -444,7 +444,8 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
     if (!from || !to || to < from) rule('BAD_RANGE', 'Choose a valid From and To date.');
     if (to > R.eatDateString(now())) rule('FUTURE', 'The period cannot be in the future.');
     const cutoff = R.eatDateString(R.retentionCutoffMs(now()));
-    if (from >= cutoff || to >= cutoff) rule('WITHIN_WINDOW', 'This period includes the last 3 months, which are on your phone. Choose This Month, Last Month, Last 2 Months or Last 3 Months and generate it yourself.');
+    // RELEASE 4.2: only the FROM date must be older than the 3 months on the phone; To may be any day up to today (the server holds the last 3 months and the Administrator includes them).
+    if (from >= cutoff) rule('WITHIN_WINDOW', `The From date must be before ${cutoff}. A period that starts inside the last 3 months is made on your phone: choose This Month, Last Month, Last 2 Months or Last 3 Months and generate it yourself.`);
     if (from < D.olderDateBounds(now()).min) rule('NOT_AVAILABLE', 'Statements are kept for one year. The From date cannot be more than one year ago.');
     const fee = D.statementFee(from, now(), fees);
     if (!fee.available) rule('NOT_AVAILABLE', 'Statements are kept for one year only. This period is older than that.');

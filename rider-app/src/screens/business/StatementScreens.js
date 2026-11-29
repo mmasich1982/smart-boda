@@ -29,7 +29,7 @@ export function StatementSetupScreen({ navigation, route }) {
   const older = key === 'older';
   const sent = useTimedMessage(12000);                             // the green success notice
   const [problem, setProblem] = useState(null);                  // a refused request (for example the same request within 48 hours), shown in the screen, not a pop-up
-  const bounds = olderDateBounds(Date.now());                      // From and To: from one year ago to the day before the 3 months kept on the phone
+  const bounds = olderDateBounds(Date.now());                      // From: one year ago to the day before the 3 months kept on the phone. To: up to TODAY (the last 3 months are on the server)
   const [fees, setFees] = useState(DEFAULT_STATEMENT_FEES);       // the Administrator's fees (fetched when online; these are the fallback)
   useEffect(() => { let live = true; try { require('../../api/businessClient').businessStatementFees().then((f) => live && Array.isArray(f && f.tiers) && setFees(f.tiers)).catch(() => {}); } catch (e) { /* offline */ } return () => { live = false; }; }, []);
   const fee = older && /^\d{4}-\d{2}-\d{2}$/.test(from.trim()) ? statementFee(from.trim(), Date.now(), fees) : null;
@@ -66,8 +66,8 @@ export function StatementSetupScreen({ navigation, route }) {
       {older ? (
         <>
           <Banner tone="amber" text="Older statements are provided by Smart Bizna Admin. Your phone keeps this month and the 3 months before it." />
-          <BizDateField label="From" value={from} onChange={(v) => { setFrom(v); setProblem(null); if (to && to < v) setTo(''); }} min={bounds.min} max={bounds.max} testID="older-from" hint={`From ${bounds.min} (one year ago) to ${bounds.max}. The last 3 months are made on your phone.`} />
-          <BizDateField label="To" value={to} onChange={(v) => { setTo(v); setProblem(null); }} min={from && from > bounds.min ? from : bounds.min} max={bounds.max} testID="older-to" hint={`Up to ${bounds.max}.`} />
+          <BizDateField label="From" value={from} onChange={(v) => { setFrom(v); setProblem(null); if (to && to < v) setTo(''); }} min={bounds.min} max={bounds.max} testID="older-from" hint={`From ${bounds.min} (one year ago) to ${bounds.max}. A period that starts inside the last 3 months is made on your phone.`} />
+          <BizDateField label="To" value={to} onChange={(v) => { setTo(v); setProblem(null); }} min={from && from > bounds.min ? from : bounds.min} max={bounds.toMax} testID="older-to" hint={`Up to today, ${bounds.toMax}. Only records already synced to the server are included.`} />
           {fee ? (fee.available
             ? <Banner tone={fee.onPhone ? 'green' : 'amber'} text={fee.onPhone ? 'This period is on your phone: choose it from the periods above. It is free.' : `Fee for this statement: KSh ${fee.fee.toLocaleString()} (the oldest month is ${fee.monthsBack} months back).`} />
             : <Banner tone="red" text="Statements are kept for one year. This period is older than that." />) : <Hint>The fee depends on how old the statement is: {fees.map((t) => `${t.from} to ${t.to} months back KSh ${Number(t.fee).toLocaleString()}`).join(' · ')}.</Hint>}

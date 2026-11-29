@@ -19,3 +19,22 @@ export function shortcutsFor(current, tiles) {
   if (!tiles || tiles.locked) return [];
   return ORDER.filter((k) => k !== current && ALLOWED[k](tiles)).map((k) => SHORTCUTS[k]);
 }
+
+// ---------------------------------------------------------------------------------------------------------- Lipa Later report tiles
+// RELEASE 4.2: so a customer who comes back to repay (or a supplier who is to be paid) can be served WITHOUT going back Home, the Lipa Later report is also
+// reachable from the record screen as one full-width tile, placed directly above the shortcut icons at the bottom of the screen.
+//   New Sale/Service -> Lipa Later Customers Report   (back target 'NewSale')
+//   Record Purchase  -> Lipa Later Suppliers Report   (back target 'RecordPurchase')
+// Who sees a tile is the same as on Home (businessHomeTiles): the customers tile follows `lipaLater` (every active user); the suppliers tile follows
+// `supplierLipa` (the Purchases permission). A switched-off account sees neither. The route guard and the server still enforce the permission.
+export const REPORT_TILES = {
+  sale: { key: 'lipaCustomers', icon: '🤝', label: 'Lipa Later Customers Report', route: 'LipaLaterCustomers', params: { back: 'NewSale' } },
+  purchase: { key: 'lipaSuppliers', icon: '🏦', label: 'Lipa Later Suppliers Report', route: 'SupplierLipaReport', params: { back: 'RecordPurchase' } },
+};
+const REPORT_ALLOWED = { sale: (t) => !!t.lipaLater, purchase: (t) => !!t.supplierLipa };
+
+/** The Lipa Later report tile to draw on screen `current` ('sale' | 'purchase'), as a one-item list ([] when there is none or the person may not open it). */
+export function reportTilesFor(current, tiles) {
+  if (!tiles || tiles.locked || !REPORT_TILES[current] || !REPORT_ALLOWED[current](tiles)) return [];
+  return [REPORT_TILES[current]];
+}

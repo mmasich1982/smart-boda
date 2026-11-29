@@ -7,8 +7,32 @@
 //   Detailed : for each month one row per DAY (that day's total sales, purchases and expenses), then the month's Total, and a Grand Total over a longer period.
 // followed by Sales by Payment Method, Where the Money Went (cost breakdown), the Team, and a verification code. Every figure is a daily total, never a single transaction.
 // Net Income = Sales - (Purchases + Expenses).
+//
+// RELEASE 4.3: THE DOCUMENT NOW LOOKS THE SAME ON EVERY PHONE, BROWSER AND PDF VIEWER, AND THE SAME AS THE APPROVED SAMPLE STATEMENTS (Mama Njeri General Stores).
+//   The design (sections, wording, colours, table layout) was already the approved one; what differed from device to device was the print environment:
+//     1. FONT      the document asked for "Helvetica, Arial", which each device draws differently. It is now set in Inter, embedded in the document (statementFonts.js).
+//     2. PAGE      A4 (595 x 842 pt) with margins top 11 mm, right 10 mm, bottom 14 mm, left 10 mm, the margins of the approved samples; the phone print is given
+//                  the same page size (and margins on iOS), instead of the print engine's default Letter page.
+//     3. COLOURS   the navy bands, zebra rows, green / red figures and bars are printed (print-color-adjust: exact); a browser's "Save as PDF" drops background colours
+//                  unless told otherwise, which would make the white-on-navy headings disappear.
+//     4. FOOTER    the verification block (the code and "Quote this code to confirm that this statement is genuine.") is kept together on one page, so that sentence can
+//                  never fall alone onto the next page (the sample's 3-month Summary did that).
+//   Only the Smart Bizna statements use this; the Smart Boda / Smart Cabz / Smart Chama documents keep their own look (statementBrand.js is unchanged).
 import { esc, brandCss, brandHeaderHtml, brandFooterHtml } from './statementBrand';
 import { printHtmlDocument } from './printHtml';
+import { statementFontCss, STATEMENT_FONT_FAMILY, STATEMENT_MONO_FAMILY } from './statementFonts';
+
+/** The approved page: A4 and the margins of the approved sample statements. */
+export const STATEMENT_PAGE = { widthPt: 595, heightPt: 842, marginsMm: { top: 11, right: 10, bottom: 14, left: 10 } };
+const M = STATEMENT_PAGE.marginsMm;
+/** The CSS added to the shared brand CSS for these statements only (it comes last, so it wins). */
+export const statementCss = () => brandCss(`${statementFontCss()}
+@page{size:A4;margin:${M.top}mm ${M.right}mm ${M.bottom}mm ${M.left}mm}
+*{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body{font-family:${STATEMENT_FONT_FAMILY}}
+.code{font-family:${STATEMENT_MONO_FAMILY}}
+.keep{page-break-inside:avoid;break-inside:avoid}
+.keep .ft{page-break-inside:avoid;break-inside:avoid}`);
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -64,7 +88,7 @@ export function renderBusinessStatementHtml(st) {
   const detailed = st.type === 'detailed';
   const title = detailed ? 'Detailed Business Statement' : 'Business Summary Statement';
   const when = st.generated_at ? longStamp(st.generated_at) : '';
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)} · ${esc(st.business_name)}</title><style>${brandCss()}</style></head><body>
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)} · ${esc(st.business_name)}</title><style>${statementCss()}</style></head><body>
 ${brandHeaderHtml({ app: 'Smart Bizna', title, sample: !!st.sample })}
 <h1>${esc(st.business_name)}</h1>
 <table class="meta"><tr><td class="k">Statement</td><td>${esc(title)}</td></tr>${st.business_type ? `<tr><td class="k">Business type</td><td>${esc(st.business_type)}</td></tr>` : ''}<tr><td class="k">Period</td><td><b>${esc(day(st.date_from))} – ${esc(day(st.date_to))}</b></td></tr>${when ? `<tr><td class="k">Issued</td><td>${esc(when)}</td></tr>` : ''}</table>
@@ -73,10 +97,10 @@ ${kpis(t)}
 ${renderTables(st)}
 <div class="${st.tables && st.tables.months && st.tables.months.length > 6 ? 'pb' : ''}">${insights(t)}</div>
 <div class="note">Net Income = Sales − (Purchases + Expenses). Each figure is the total for that day or month. All amounts are in Kenya Shillings (KSh).</div>
-${brandFooterHtml({ left: `<div class="muted">Verification code</div><div class="code">${esc(st.verification_code || '')}</div><div class="note">Quote this code to confirm that this statement is genuine.</div>`, right: `${esc(st.business_name)}<br/>${esc(day(st.date_from))} – ${esc(day(st.date_to))}` })}
+<div class="keep">${brandFooterHtml({ left: `<div class="muted">Verification code</div><div class="code">${esc(st.verification_code || '')}</div><div class="note">Quote this code to confirm that this statement is genuine.</div>`, right: `${esc(st.business_name)}<br/>${esc(day(st.date_from))} – ${esc(day(st.date_to))}` })}</div>
 </body></html>`;
 }
 
 export async function downloadBusinessStatement(st) {
-  return printHtmlDocument(renderBusinessStatementHtml(st), { title: `Statement${st.business_name ? ' - ' + st.business_name : ''} ${st.date_from} to ${st.date_to}` });
+  return printHtmlDocument(renderBusinessStatementHtml(st), { title: `Statement${st.business_name ? ' - ' + st.business_name : ''} ${st.date_from} to ${st.date_to}`, page: STATEMENT_PAGE });
 }

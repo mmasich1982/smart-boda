@@ -16,8 +16,13 @@ import { kes, fmtDate, fmtDateTime, BADGE, AGEING_ORDER, lipaBanner } from '../.
 import { PAYMENT_TABS, isAmountLocked, defaultAmount, amountHint, amountToSave, validatePayment } from '../../utils/lipaPaymentRules';
 
 const say = (e) => (e instanceof BusinessRuleError ? e.message : 'Something went wrong. Please try again.');
+// RELEASE 4.2: the report can be opened from Home (back to Home) or from the New Sale/Service tile (back to New Sale/Service). The back target travels with the person
+// through Record Payment and the Ageing Report and back, exactly as the Suppliers Report already does.
+const backTarget = (route) => (route && route.params && route.params.back) || 'BusinessHome';
+const backLabel = (target) => (target === 'NewSale' ? '← New Sale/Service' : '← Home');
 
-export function LipaLaterCustomersScreen({ navigation }) {
+export function LipaLaterCustomersScreen({ navigation, route }) {
+  const back = backTarget(route);
   const [q, setQ] = useState(''), [page, setPage] = useState(1);
   const { profile } = useBusinessProfile();
   const { data } = useBizData(async () => store.lipaCustomers());
@@ -28,12 +33,12 @@ export function LipaLaterCustomersScreen({ navigation }) {
   const pg = paginate(list, page);                  // PAGING: 20 customers a page, back to page 1 on a new search
   return (
     <Screen>
-      <BackLink onPress={() => navigation.navigate('BusinessHome')} />
+      <BackLink label={backLabel(back)} onPress={() => navigation.navigate(back)} />
       <Title>Lipa Later Customers Report</Title>
       <Sub>Customers who still owe. Lipa Later is not income until the customer pays.</Sub>
       <RejectedPaymentsNotice />
       {banner ? <Banner tone="red" text={banner} /> : null}
-      <Btn label="📊 View Payment Ageing Report" kind="dark" onPress={() => navigation.navigate('LipaLaterAgeing')} />
+      <Btn label="📊 View Payment Ageing Report" kind="dark" onPress={() => navigation.navigate('LipaLaterAgeing', { back })} />
       <Field placeholder="Search by name or phone" value={q} onChangeText={(v) => { setQ(v); setPage(1); }} />
       <Pager {...pg} onChange={setPage} />
       {pg.rows.map((c, i) => {
@@ -46,7 +51,7 @@ export function LipaLaterCustomersScreen({ navigation }) {
             <Row k="Original amount" v={kes(c.sale.total)} /><Row k="Paid so far" v={kes(c.paid)} /><Row k="Still owing" v={kes(c.balance)} bold color={C.red} />
             {c.payments.length ? <Hint>Payments: {c.payments.map((p) => `${kes(p.amount)} (${fmtDate(p.trading_at)})`).join(', ')}</Hint> : null}
             {profile && profile.role === 'OWNER' && c.sale.recorded_by ? <Hint>Sold by {c.sale.recorded_by.name}</Hint> : null}
-            <Btn small label="💳 Record Payment" onPress={() => navigation.navigate('RecordLipaPayment', { saleClientId: c.sale.client_id })} style={{ marginTop: 8 }} />
+            <Btn small label="💳 Record Payment" onPress={() => navigation.navigate('RecordLipaPayment', { saleClientId: c.sale.client_id, back })} style={{ marginTop: 8 }} />
           </Card>
         );
       })}
@@ -58,6 +63,7 @@ export function LipaLaterCustomersScreen({ navigation }) {
 
 export function RecordLipaPaymentScreen({ navigation, route }) {
   const { saleClientId } = route.params || {};
+  const back = backTarget(route);
   const { data: c } = useBizData(async () => (await store.lipaCustomers({ includeSettled: true })).find((x) => x.sale.client_id === saleClientId) || null, [saleClientId], { pollMs: 0 });
   const [type, setType] = useState('full'), [typed, setTyped] = useState(''), [notes, setNotes] = useState(''), [busy, setBusy] = useState(false);
   if (!c) return <Screen><BackLink label="← Back" onPress={() => navigation.goBack()} /><Empty>Customer not found.</Empty></Screen>;
@@ -70,7 +76,7 @@ export function RecordLipaPaymentScreen({ navigation, route }) {
     try {
       const r = await store.recordLipaPayment({ saleClientId, type, amount: amountToSave(type, typed, c.balance), notes });
       Alert.alert('Payment recorded', r.balance > 0 ? `${c.sale.customer_name} still owes ${kes(r.balance)}.` : `${c.sale.customer_name} is fully settled.`);
-      navigation.navigate('LipaLaterCustomers');
+      navigation.navigate('LipaLaterCustomers', { back });
     } catch (e) { Alert.alert('Record Payment', say(e)); } finally { setBusy(false); }
   };
   return (
@@ -88,9 +94,10 @@ export function RecordLipaPaymentScreen({ navigation, route }) {
   );
 }
 
-export function LipaLaterAgeingScreen({ navigation }) {
+export function LipaLaterAgeingScreen({ navigation, route }) {
+  const back = backTarget(route);
   const { data } = useBizData(async () => store.lipaCustomers());
   const groups = groupAgeing(data || [], 'sale');
-  return <AgeingReport title="Ageing Report" backLabel="← Back to Customers" onBack={() => navigation.navigate('LipaLaterCustomers')} groups={groups}
+  return <AgeingReport title="Ageing Report" backLabel="← Back to Customers" onBack={() => navigation.navigate('LipaLaterCustomers', { back })} groups={groups}
     who="Customers" whoPlural="Customers" itemLabel="Sales" empty="No customers owe you right now." />;
 }
