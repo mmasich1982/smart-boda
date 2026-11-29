@@ -7,7 +7,7 @@ export const PIN_HERO_SCENES = [
   { key: 'midday',    label: 'Midday',     from: 10, to: 14, greeting: 'Good midday',               icon: '🔆', stars: false, clouds: true,  pos: { top: '16%', left: '50%' } },
   { key: 'afternoon', label: 'Afternoon',  from: 14, to: 17, greeting: 'Good afternoon',            icon: '🌤️', stars: false, clouds: true,  pos: { top: '22%', left: '78%' } },
   { key: 'evening',   label: 'Evening',    from: 17, to: 19, greeting: 'Good evening',              icon: '🌇', stars: false, clouds: false, pos: { top: '52%', left: '82%' } },
-  { key: 'night',     label: 'Night',      from: 19, to: 23, greeting: 'Riding into the night',     icon: '🌆', stars: true,  clouds: false, pos: { top: '24%', left: '68%' } },
+  { key: 'night',     label: 'Night',      from: 19, to: 23, greeting: 'Working into the night',     icon: '🌆', stars: true,  clouds: false, pos: { top: '24%', left: '68%' } },
 ];
 
 // Wraps around midnight (from > to, e.g. lateNight 23→5) exactly like cleaned.html's getPinHeroScene.

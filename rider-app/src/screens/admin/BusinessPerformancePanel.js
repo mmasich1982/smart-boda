@@ -1,4 +1,6 @@
 // rider-app/src/screens/admin/BusinessPerformancePanel.js
+// RELEASE 4.4 (one-year retention): only periods the server still fully holds are listed, the headline says "No comparison available (data is kept for one year)" when the period before
+// is gone, Yearly is "Last 12 months" and "Year to date", and the Lipa Later block shows the records to be removed within 30 days.
 // Admin app: the "Business Performance" tab under a business card (Businesses and Users). READ ONLY. Daily, monthly, quarterly, half-yearly and yearly
 // performance with trends, and advice prompts the Administrator can use to advise the owner. The figures come from the server (same money formula as
 // the Owner's reports); this file only draws them. The console page shows the same data (admin-console/src/components/BusinessPerformance.jsx).
@@ -53,9 +55,10 @@ export default function BusinessPerformancePanel({ businessId }) {
           <Card>
             <Text style={{ fontWeight: '800', color: C.ink }}>{h.label}{h.complete ? '' : ' (so far)'}</Text>
             <Text style={{ fontSize: 22, fontWeight: '800', color: h.net_profit < 0 ? C.red : C.green }}>{kes(h.net_profit)}</Text>
-            <Hint>Net profit · {h.previous_label ? <Text style={{ color: tone(h.net_profit_change_pct) }}>{pct(h.net_profit_change_pct)} on {h.previous_label}</Text> : 'no earlier period'}</Hint>
+            <Hint>Net profit · {h.comparison === 'available' ? <Text style={{ color: tone(h.net_profit_change_pct) }}>{pct(h.net_profit_change_pct)} on {h.previous_label}</Text> : (h.comparison_note || 'no earlier period')}</Hint>
             <Hint>Income {kes(h.income)} ({pct(h.income_change_pct)}) · Purchases {kes(h.purchases)} · Expenses {kes(h.expenses)}</Hint>
           </Card>
+          <Hint>{data.kept_note}</Hint>
           <Section>Advice for the Administrator</Section>
           {data.advice.map((a) => <Banner key={a.code} tone={LEVEL[a.level] || 'green'} text={a.text} />)}
           <Section>Trend</Section>
@@ -64,6 +67,7 @@ export default function BusinessPerformancePanel({ businessId }) {
           <Card>
             <Hint>Customers owe {kes(data.lipa_later.customers_owe)} ({data.lipa_later.customers_count}) · {kes(data.lipa_later.customers_overdue)} is over 60 days overdue</Hint>
             <Hint>The business owes suppliers {kes(data.lipa_later.business_owes)} ({data.lipa_later.suppliers_count})</Hint>
+            {(data.lipa_later.expiring_customers_count || data.lipa_later.expiring_suppliers_count) ? <Hint>To be removed within 30 days (one year old): {data.lipa_later.expiring_customers_count} customer record(s), {kes(data.lipa_later.expiring_customers_amount)} · {data.lipa_later.expiring_suppliers_count} supplier record(s), {kes(data.lipa_later.expiring_suppliers_amount)}</Hint> : null}
           </Card>
           {data.selected.cost_breakdown.length ? (
             <>

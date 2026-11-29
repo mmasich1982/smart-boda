@@ -18,6 +18,8 @@ import { PAYMENT_TABS, isAmountLocked, defaultAmount, amountHint, amountToSave, 
 const say = (e) => (e instanceof BusinessRuleError ? e.message : 'Something went wrong. Please try again.');
 // RELEASE 4.2: the report can be opened from Home (back to Home) or from the New Sale/Service tile (back to New Sale/Service). The back target travels with the person
 // through Record Payment and the Ageing Report and back, exactly as the Suppliers Report already does.
+// RELEASE 4.4: nothing is kept for more than one year, so an UNPAID record is removed one year after its sale date. From 30 days before, the record shows "Will be removed on <date>" and the
+// report says how many are about to go, so the Owner can collect or note them down (the phone and the server remove them on the same date).
 const backTarget = (route) => (route && route.params && route.params.back) || 'BusinessHome';
 const backLabel = (target) => (target === 'NewSale' ? '← New Sale/Service' : '← Home');
 
@@ -38,6 +40,7 @@ export function LipaLaterCustomersScreen({ navigation, route }) {
       <Sub>Customers who still owe. Lipa Later is not income until the customer pays.</Sub>
       <RejectedPaymentsNotice />
       {banner ? <Banner tone="red" text={banner} /> : null}
+      {all.some((c) => c.expiring) ? <Banner tone="amber" text={`⚠️ ${all.filter((c) => c.expiring).length} record${all.filter((c) => c.expiring).length === 1 ? '' : 's'} will be removed within 30 days because records are kept for one year. Collect or note them down.`} /> : null}
       <Btn label="📊 View Payment Ageing Report" kind="dark" onPress={() => navigation.navigate('LipaLaterAgeing', { back })} />
       <Field placeholder="Search by name or phone" value={q} onChangeText={(v) => { setQ(v); setPage(1); }} />
       <Pager {...pg} onChange={setPage} />
@@ -47,7 +50,7 @@ export function LipaLaterCustomersScreen({ navigation, route }) {
           <Card key={c.sale.client_id}>
             <Text style={{ fontWeight: '800', color: C.ink, fontSize: 15 }}>{pg.from + i}. {c.sale.customer_name}</Text>
             <Hint>{c.sale.customer_phone} · sold {fmtDate(c.sale.trading_at)} · due {fmtDate(c.sale.due_date)}</Hint>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}><Badge {...b} />{c.days_overdue > 0 ? <Badge text={`${c.days_overdue} day${c.days_overdue === 1 ? '' : 's'} overdue`} tone="red" /> : null}</View>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}><Badge {...b} />{c.days_overdue > 0 ? <Badge text={`${c.days_overdue} day${c.days_overdue === 1 ? '' : 's'} overdue`} tone="red" /> : null}{c.expiring ? <Badge text={`Will be removed on ${fmtDate(c.expires_on)}`} tone="amber" /> : null}</View>
             <Row k="Original amount" v={kes(c.sale.total)} /><Row k="Paid so far" v={kes(c.paid)} /><Row k="Still owing" v={kes(c.balance)} bold color={C.red} />
             {c.payments.length ? <Hint>Payments: {c.payments.map((p) => `${kes(p.amount)} (${fmtDate(p.trading_at)})`).join(', ')}</Hint> : null}
             {profile && profile.role === 'OWNER' && c.sale.recorded_by ? <Hint>Sold by {c.sale.recorded_by.name}</Hint> : null}

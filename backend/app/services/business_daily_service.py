@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from fastapi import HTTPException
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models.business import BusinessUser
@@ -16,11 +17,12 @@ from app.models.business_daily import BusinessDailySummary, BusinessRecordTombst
 from app.models.business_lipa_later import (BusinessLipaLaterRecord, BusinessLipaLaterPayment, BusinessSupplierLipaRecord, BusinessSupplierLipaPayment)
 from app.models.business_ops import BusinessSale, BusinessPurchase, BusinessExpense, SALE, PURCHASE, EXPENSE
 from app.services import business_net_profit_service as npf
+from app.services import retention as ret
 
 EAT = npf.EAT
 METHODS = ("CASH", "MPESA", "CARD", "LIPA_LATER")
 METHOD_LABEL = {"CASH": "Cash", "MPESA": "M-Pesa", "CARD": "Card", "LIPA_LATER": "Lipa Later"}
-KEEP_DAYS = 366                      # summaries are kept for one year
+# RELEASE 4.4: nothing is kept for more than one year from today's date. The first day kept is the same calendar date one year ago (ret.retention_start; it was 366 days).
 TOMBSTONE_DAYS = 7                   # a consolidated line's client id is remembered this long (re-sends after a lost reply)
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 DEFAULT_FEES = [{"from": 4, "to": 6, "fee": 500}, {"from": 7, "to": 9, "fee": 800}, {"from": 10, "to": 12, "fee": 1000}]
@@ -181,7 +183,7 @@ def consolidate_business(db: Session, business_id, now: datetime = None) -> dict
     Returns {'days': [...], 'deleted': n}. Safe to call at any time and as often as wanted."""
     now = now or datetime.now(timezone.utc)
     today = eat_today(now)
-    first = today - timedelta(days=KEEP_DAYS)
+    first = ret.retention_start(today)
     L = _Lines(db, business_id)
     todo_recs = [(o, d) for o, d in L.recs if o.summarized_at is None and first <= _day(d["trading_at"]) < today]
     todo_pays = [(o, d) for o, d in L.pays + L.spays if o.summarized_at is None and first <= _day(d["trading_at"]) < today]
@@ -350,11 +352,8 @@ def validate_tiers(tiers):
     return out
 
 
-def one_year_ago(today: date) -> date:
-    try:
-        return today.replace(year=today.year - 1)
-    except ValueError:                                   # 29 February
-        return today.replace(year=today.year - 1, day=28)
+one_year_ago = ret.one_year_ago                      # the same function, kept under this name for its callers (statement fee rules)
+retention_start = ret.retention_start
 
 
 def fee_for(db: Session, period_from: date, today: date):
@@ -373,12 +372,61 @@ def get_support_phone(db: Session) -> str:
     return row.value if row and isinstance(row.value, str) and row.value.strip() else DEFAULT_SUPPORT_PHONE
 
 
-# ------------------------------------------------------------------------------------------------ retention
-def purge_old(db: Session, now: datetime = None) -> int:
-    """Delete summaries older than one year and tombstones older than 7 days. Returns how many summaries were deleted."""
+# ------------------------------------------------------------------------------------------------ retention (one year, never more)
+def _expired_lipa(db: Session, today: date):
+    """Unpaid Lipa Later records that are one year old today: [(kind, business_id, record_id, line_id, amount)]. The line is the sale / purchase the record belongs to."""
+    out = []
+    for kind, Rec, line_col, date_col in (("customer", BusinessLipaLaterRecord, "sale_id", "sale_date"), ("supplier", BusinessSupplierLipaRecord, "purchase_id", "purchase_date")):
+        for r in db.query(Rec).filter(Rec.status == "pending").all():
+            if ret.lipa_expired(_day(getattr(r, date_col)), today):
+                out.append((kind, r.business_id, r.id, getattr(r, line_col), r.amount))
+    return out
+
+
+def purge_retention(db: Session, now: datetime = None) -> dict:
+    """Keep exactly one year. Deletes: summaries before the same date one year ago; every sale / purchase / expense line older than that (they can never be counted any more);
+    unpaid Lipa Later records that are one year old today (the sale / purchase line goes with its record and payments by ON DELETE CASCADE); tombstones older than 7 days.
+    Returns the counts. The figures already counted in a day's summary are not touched."""
     now = now or datetime.now(timezone.utc)
-    cutoff = eat_today(now) - timedelta(days=KEEP_DAYS)
-    n = db.query(BusinessDailySummary).filter(BusinessDailySummary.day < cutoff).delete(synchronize_session=False)
+    today = eat_today(now)
+    cutoff = ret.retention_start(today)
+    out = {"summaries": 0, "lipa_customers": 0, "lipa_suppliers": 0, "old_lines": 0}
+    out["summaries"] = db.query(BusinessDailySummary).filter(BusinessDailySummary.day < cutoff).delete(synchronize_session=False)
+    sale_ids, purchase_ids = [], []
+    for kind, _bid, _rid, line_id, _amount in _expired_lipa(db, today):
+        (sale_ids if kind == "customer" else purchase_ids).append(line_id)
+    if sale_ids:
+        out["lipa_customers"] = db.query(BusinessSale).filter(BusinessSale.id.in_(sale_ids)).delete(synchronize_session=False)
+    if purchase_ids:
+        out["lipa_suppliers"] = db.query(BusinessPurchase).filter(BusinessPurchase.id.in_(purchase_ids)).delete(synchronize_session=False)
+    start = npf.eat_day_start(cutoff)
+    for M in (BusinessSale, BusinessPurchase, BusinessExpense):
+        out["old_lines"] += db.query(M).filter(M.trading_at < start).delete(synchronize_session=False)
     db.query(BusinessRecordTombstone).filter(BusinessRecordTombstone.purged_at < now - timedelta(days=TOMBSTONE_DAYS)).delete(synchronize_session=False)
     db.commit()
-    return n
+    return out
+
+
+def purge_old(db: Session, now: datetime = None) -> int:
+    """Kept for its callers: runs the whole one-year retention and returns how many summaries were deleted."""
+    return purge_retention(db, now)["summaries"]
+
+
+def preview_retention(db: Session, now: datetime = None) -> dict:
+    """READ ONLY: what purge_retention() would delete tonight, per business. Deletes nothing."""
+    now = now or datetime.now(timezone.utc)
+    today = eat_today(now)
+    cutoff = ret.retention_start(today)
+    per = {}
+    one = lambda bid: per.setdefault(str(bid), {"summaries": 0, "lipa_customers": 0, "lipa_customers_ksh": 0.0, "lipa_suppliers": 0, "lipa_suppliers_ksh": 0.0, "old_lines": 0})  # noqa: E731
+    for bid, n in db.query(BusinessDailySummary.business_id, func.count()).filter(BusinessDailySummary.day < cutoff).group_by(BusinessDailySummary.business_id).all():
+        one(bid)["summaries"] = n
+    start = npf.eat_day_start(cutoff)
+    for M in (BusinessSale, BusinessPurchase, BusinessExpense):
+        for bid, n in db.query(M.business_id, func.count()).filter(M.trading_at < start).group_by(M.business_id).all():
+            one(bid)["old_lines"] += n
+    for kind, bid, _rid, _line, amount in _expired_lipa(db, today):
+        row = one(bid)
+        row["lipa_customers" if kind == "customer" else "lipa_suppliers"] += 1
+        row["lipa_customers_ksh" if kind == "customer" else "lipa_suppliers_ksh"] += float(amount)
+    return {"today": today.isoformat(), "keeps_from": cutoff.isoformat(), "businesses": per}

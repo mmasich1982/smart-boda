@@ -119,7 +119,7 @@ const PIN_HERO_SCENES = [
     label: 'Night',
     from: 20,
     to: 23,
-    greeting: 'Riding into the night',
+    greeting: 'Working into the night',
     icon: '🌃',
     colors: ['#0c0d1f', '#1a1f3d', '#2c2a52'],
     starCount: 15,

@@ -19,6 +19,8 @@
 #   POST   /admin/businesses/{id}/change-owner          -> names another user the Owner in ONE step (never none, never two)
 #   GET    /admin/businesses/{id}/performance?view=&periods=  -> BUSINESS PERFORMANCE tab: daily / monthly / quarterly / half_yearly / yearly figures,
 #                                                              trend, payment methods, cost breakdown, people, Lipa Later exposure, activity and advice prompts (read only)
+#                                                              RELEASE 4.4 (one-year retention): only periods the stored data fully covers are listed; the reply also carries data_since,
+#                                                              kept_note, headline.comparison and the Lipa Later records to be removed within 30 days.
 # Rules: exactly one Owner (the first user); NO maximum number of users; a mobile number must exist nowhere in Smart Boda
 # (same check as individual riders, extended to business users); Purchases / Expenses tile choices are saved (business default
 # + optional per-person Yes/No) but only enforced in a later release.
@@ -43,6 +45,7 @@ from app.services.group_roles import phone_key
 from app.services.individual_rider_service import find_phone_conflict
 from app.services.business_service import existing_owner, business_memberships
 from app.services import business_performance_service as perf
+from app.services import business_net_profit_service as npf
 
 router = APIRouter(prefix="/admin/businesses", tags=["admin-businesses"], dependencies=[Depends(require_admin)])
 
@@ -582,7 +585,9 @@ def _lipa_rows(db: Session, business_id):
     for kind, Rec, Pay in (("customer", BusinessLipaLaterRecord, BusinessLipaLaterPayment), ("supplier", BusinessSupplierLipaRecord, BusinessSupplierLipaPayment)):
         paid = dict(db.query(Pay.lipa_later_id, func.coalesce(func.sum(Pay.amount_ksh), 0)).filter(Pay.business_id == business_id).group_by(Pay.lipa_later_id).all())
         for r in db.query(Rec).filter(Rec.business_id == business_id, Rec.status == "pending").all():
-            rows.append({"kind": kind, "balance": max(0.0, float(r.amount) - float(paid.get(r.id, 0) or 0)), "due_date": r.due_date})
+            sold = r.sale_date if kind == "customer" else r.purchase_date
+            rows.append({"kind": kind, "balance": max(0.0, float(r.amount) - float(paid.get(r.id, 0) or 0)), "due_date": r.due_date,
+                         "record_day": sold.astimezone(npf.EAT).date() if sold else None})          # the sale / purchase day: one year after it the record is removed
     return rows
 
 
@@ -595,6 +600,7 @@ def business_performance(business_id: RowId, view: str = Query("monthly"), perio
         raise HTTPException(422, "view must be one of: " + ", ".join(perf.VIEWS))
     sv = SummaryView(db, b.id)                      # the figures come from the daily summaries (the lines are no longer stored on the server)
     users = sv.users
-    out = perf.build_performance(view, datetime.now(timezone.utc), sv, [], users, [], _lipa_rows(db, b.id), periods)
+    first_day = b.created_at.astimezone(npf.EAT).date() if getattr(b, "created_at", None) else None      # periods before the business began are not listed
+    out = perf.build_performance(view, datetime.now(timezone.utc), sv, [], users, [], _lipa_rows(db, b.id), periods, first_day=first_day)
     out["business"] = {"id": str(b.id), "business_name": b.business_name, "status": b.status, "people": len(users)}
     return out

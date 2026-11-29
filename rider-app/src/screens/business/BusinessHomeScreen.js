@@ -5,6 +5,8 @@
 //   then, for the Owner only, My Business Financial Performance as the LAST tile; then the Owner list: My Daily Trade Summary, My Business Financial
 //   History and Statements.
 //   Owner               : everything above, Sales Today for the whole business and Yesterday's total
+// RELEASE 4.4: the Owner also has a BELL at the top right: a red number counts the notices not yet read, such as "Your statement is ready" when the Administrator has
+//   fulfilled a statement request older than 3 months. Tapping it opens the notices (screens/business/NotificationsScreen.js).
 //   Sales/Service Person: Sales Today (own), New Sale/Service, Lipa Later Customers Report, and Business Purchases / Business Expenses / Lipa Later Suppliers
 //                         Report only when the Administrator allowed Purchases (Expenses for the Expenses tile)
 import React, { useCallback } from 'react';
@@ -18,6 +20,7 @@ import { businessHomeTiles } from '../../utils/userTypeRouting';
 import { periodBounds } from '../../offline/businessReportUtils';
 import SignInNotice from '../../components/SignInNotice';
 import BusinessGroupSection from './BusinessGroupSection';      // SMART CABZ
+import BellButton from './BellButton';                          // RELEASE 4.4: the bell
 import { kes } from '../../utils/businessFormat';
 
 const ROLE = { OWNER: 'Business Owner', SALES_PERSON: 'Sales/Service Person' };
@@ -71,7 +74,10 @@ export default function BusinessHomeScreen({ navigation }) {
   const owner = profile.role === 'OWNER';
   return (
     <Screen>
-      <Text style={s.hint}>Smart Bizna</Text>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+        <Text style={s.hint}>Smart Bizna</Text>
+        {owner ? <BellButton onPress={() => go('Notifications')} /> : null}
+      </View>
       {multi && owner ? (
         <TouchableOpacity onPress={() => go('BusinessSwitcher')} accessibilityRole="button" accessibilityLabel={`${profile.business_name}. Switch business`}>
           <Title>{profile.business_name} ▾</Title>

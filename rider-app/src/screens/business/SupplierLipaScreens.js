@@ -5,6 +5,7 @@
 // first and queued for the business's own server routes (/business/lipa-later/supplier-payments). Everything here needs the Purchases permission.
 // Back links: from the Home tile the report goes back to Home; after saving a Lipa Later purchase it goes back to Business Purchases; from the tile on Record
 // Purchase (release 4.2) it goes back to Record Purchase. The target travels through Record Payment and the Ageing Report and back.
+// RELEASE 4.4: an UNPAID record is removed one year after its purchase date (nothing is kept for more than one year); from 30 days before, the record and the top of the report say so.
 import AgeingReport from './AgeingReport';
 import RejectedPaymentsNotice from '../../components/RejectedPaymentsNotice';
 import { groupAgeing } from '../../utils/ageingGroups';
@@ -68,6 +69,7 @@ export function SupplierLipaReportScreen({ navigation, route }) {
       <Sub>Suppliers that you still owe. Record a payment when you pay.</Sub>
       <RejectedPaymentsNotice />
       {banner ? <Banner tone="amber" text={`⚠️ ${banner}`} /> : null}
+      {all.some((c) => c.expiring) ? <Banner tone="amber" text={`⚠️ ${all.filter((c) => c.expiring).length} record${all.filter((c) => c.expiring).length === 1 ? '' : 's'} will be removed within 30 days because records are kept for one year. Pay or note them down.`} /> : null}
       <Btn label="📊 View Payment Ageing Report" kind="dark" onPress={() => navigation.navigate('SupplierLipaAgeing', { back })} />
       <Field placeholder="🔍 Search by supplier name or mobile number…" value={q} onChangeText={(v) => { setQ(v); setPage(1); }} />
       <Pager {...pg} onChange={setPage} />
@@ -75,7 +77,7 @@ export function SupplierLipaReportScreen({ navigation, route }) {
         <Card key={c.purchase.client_id}>
           <Text style={{ fontWeight: '800', color: C.ink, fontSize: 15 }}>{i + 1}. {c.purchase.supplier_name}</Text>
           <Hint>{c.purchase.supplier_phone} · purchased {fmtDate(c.purchase.trading_at)} · due {fmtDate(c.purchase.due_date)}</Hint>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}><Badge {...BADGE[c.bucket]} />{c.days_overdue > 0 ? <Badge text={`${c.days_overdue} day${c.days_overdue === 1 ? '' : 's'} overdue`} tone="red" /> : null}</View>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}><Badge {...BADGE[c.bucket]} />{c.days_overdue > 0 ? <Badge text={`${c.days_overdue} day${c.days_overdue === 1 ? '' : 's'} overdue`} tone="red" /> : null}{c.expiring ? <Badge text={`Will be removed on ${fmtDate(c.expires_on)}`} tone="amber" /> : null}</View>
           <Row k="Original Amount" v={kes(c.purchase.total)} /><Row k="Paid so far" v={kes(c.paid)} /><Row k="Still owing" v={kes(c.balance)} bold color={C.red} />
           {c.payments.length ? <Hint>Payment History: {c.payments.map((p) => `${kes(p.amount)} (${fmtDate(p.trading_at)})`).join(', ')}</Hint> : null}
           <Btn small label="💳 Record Payment" onPress={() => navigation.navigate('RecordSupplierPayment', { purchaseClientId: c.purchase.client_id, back })} style={{ marginTop: 8 }} />

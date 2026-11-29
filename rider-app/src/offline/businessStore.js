@@ -245,13 +245,15 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
   }
 
   // ---------------------------------------------------------------------------------------------- Lipa Later (the rider app's logic, on the phone)
+  // RELEASE 4.4: every Lipa Later record carries its removal date (one year after the sale / purchase) and `expiring` (true in the 30 days before it); see runRetention.
+  const lifeOf = (trading_at) => D.lipaLife(D.dayOf(trading_at), R.eatDateString(now()));
   async function lipaCustomers({ includeSettled = false } = {}) {
     const [p, d] = [await getProfile(), await getData()];
     return d.sales.filter((s) => s.payment_method === 'LIPA_LATER' && s.status !== 'voided' && mineOnly(p, s)).map((s) => {
       const pays = paymentsOf(d, s.client_id);
       const balance = R.lipaBalance(s.total, pays);
       return { sale: s, payments: pays, paid: R.money(R.cents(s.total) - R.cents(balance)), balance, bucket: R.ageingBucket(s.due_date, now()),
-        days_overdue: R.daysOverdue(s.due_date, now()) };
+        days_overdue: R.daysOverdue(s.due_date, now()), expires_on: lifeOf(s.trading_at).expiresOn, expiring: lifeOf(s.trading_at).warning && R.cents(balance) > 0 };
     }).filter((x) => includeSettled || x.balance > 0).sort((a, b) => (a.sale.due_date < b.sale.due_date ? -1 : a.sale.due_date > b.sale.due_date ? 1 : 0));
   }
 
@@ -286,7 +288,7 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
       const pays = supplierPaymentsOf(d, r.client_id);
       const balance = R.lipaBalance(r.total, pays);
       return { purchase: r, payments: pays, paid: R.money(R.cents(r.total) - R.cents(balance)), balance, bucket: R.ageingBucket(r.due_date, now()),
-        days_overdue: R.daysOverdue(r.due_date, now()) };
+        days_overdue: R.daysOverdue(r.due_date, now()), expires_on: lifeOf(r.trading_at).expiresOn, expiring: lifeOf(r.trading_at).warning && R.cents(balance) > 0 };
     }).filter((x) => includeSettled || x.balance > 0).sort((a, b) => (a.purchase.due_date < b.purchase.due_date ? -1 : a.purchase.due_date > b.purchase.due_date ? 1 : 0));
   }
 
@@ -494,8 +496,35 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
     return d;
   }
 
+  // ---------------------------------------------------------------------------------------------- the bell (release 4.4): notices for the Owner, kept on this phone only
+  // A notice is made when a statement request older than 3 months is FULFILLED (the Administrator prepared it: status 'ready') for the first time on this phone. At most 50 are kept;
+  // read ones older than 30 days are dropped. Nothing is stored on the server for this.
+  const NOTE_KEY = 'notifications';
+  const listNotifications = async () => (await read(K(NOTE_KEY), [])).sort((a, b) => b.created_at - a.created_at);
+  const unreadNotificationCount = async () => (await read(K(NOTE_KEY), [])).filter((n) => !n.read).length;
+  async function markNotificationsRead(ids = null) {
+    const all = await read(K(NOTE_KEY), []); let changed = 0;
+    all.forEach((n) => { if (!n.read && (!ids || ids.includes(n.id))) { n.read = true; changed += 1; } });
+    if (changed) await write(K(NOTE_KEY), all);
+    return changed;
+  }
+  async function addNotification(n) {
+    const all = await read(K(NOTE_KEY), []);
+    if (all.some((x) => x.id === n.id)) return false;
+    const cut = now() - 30 * 86400000;
+    const kept = [{ ...n, read: false, created_at: now() }, ...all.filter((x) => !(x.read && x.created_at < cut))].sort((a, b) => b.created_at - a.created_at).slice(0, 50);
+    await write(K(NOTE_KEY), kept);
+    return true;
+  }
   async function applyRequests(list, readyKeep = []) {
     const local = await read(K(REQ_KEY), []);
+    for (const r of (list || [])) {                                                       // the bell: a request that has just become ready
+      const mine = local.find((x) => x.client_id === r.client_id);
+      if (r.status === 'ready' && !(mine && mine.status === 'ready')) {
+        await addNotification({ id: `statement-ready-${r.client_id}`, type: 'statement_ready', client_id: r.client_id, title: 'Your statement is ready',
+          message: `${r.statement_type === 'summary' ? 'Business Summary' : 'Detailed Business'} Statement for ${r.period_from} to ${r.period_to} has been prepared by Smart Bizna Admin. Tap to download it.` });
+      }
+    }
     const merged = (list || []).map((r) => {
       const mine = local.find((x) => x.client_id === r.client_id);
       return { client_id: r.client_id, statement_type: r.statement_type, period_from: r.period_from, period_to: r.period_to, purpose: r.purpose, status: r.status,
@@ -593,9 +622,18 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
     await closeDays({ nowMs });
     const cutoff = R.retentionCutoffMs(nowMs); const cutDay = R.eatDateString(cutoff);
     const d = await getData();
-    const removed = { summaries: 0, statements: 0, requests: 0 };
+    const removed = { summaries: 0, statements: 0, requests: 0, lipa: 0 };
     Object.keys(d.daily).forEach((day) => { if (day < cutDay) { delete d.daily[day]; removed.summaries += 1; } });
-    if (removed.summaries) await saveData(d);
+    // RELEASE 4.4: an unpaid Lipa Later record is removed on its sale / purchase date plus one year (like the server), together with its payments; the Owner was warned 30 days before.
+    const todayDay = R.eatDateString(nowMs); const gone = (r) => D.lipaLife(D.dayOf(r.trading_at), todayDay).expired;
+    const dropSales = d.sales.filter((r) => r.payment_method === 'LIPA_LATER' && gone(r)).map((r) => r.client_id);
+    const dropPurchases = d.purchases.filter((r) => r.payment_method === 'LIPA_LATER' && gone(r)).map((r) => r.client_id);
+    if (dropSales.length || dropPurchases.length) {
+      d.sales = d.sales.filter((r) => !dropSales.includes(r.client_id)); d.purchases = d.purchases.filter((r) => !dropPurchases.includes(r.client_id));
+      d.payments = d.payments.filter((x) => !dropSales.includes(x.sale_client_id)); d.supplierPayments = (d.supplierPayments || []).filter((x) => !dropPurchases.includes(x.purchase_client_id));
+      removed.lipa = dropSales.length + dropPurchases.length;
+    }
+    if (removed.summaries || removed.lipa) await saveData(d);
     const stm = await read(K(STMT_KEY), []); const keepStm = stm.filter((s) => s.saved_at >= cutoff);
     removed.statements = stm.length - keepStm.length; if (removed.statements) await write(K(STMT_KEY), keepStm);
     const rq = await read(K(REQ_KEY), []); const keepRq = rq.filter((r) => r.status === 'queued' || r.status === 'requested' || (r.requested_at || 0) >= cutoff);
@@ -603,7 +641,7 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
     return removed;
   }
 
-  async function clearAll() { await kv.set(K(DATA_KEY), null); await kv.set(K(PROFILE_KEY), null); await kv.set(K(STMT_KEY), null); await kv.set(K(REQ_KEY), null); }
+  async function clearAll() { await kv.set(K(DATA_KEY), null); await kv.set(K(PROFILE_KEY), null); await kv.set(K(STMT_KEY), null); await kv.set(K(REQ_KEY), null); await kv.set(K(NOTE_KEY), null); }
 
   // ---------------------------------------------------------------------------------------------- drafts (half-entered forms stay with their business)
   const draftKey = (name) => `${DRAFT_KEY}:${BID}:${String(name).replace(/[^a-z0-9_-]/gi, '')}`;
@@ -613,5 +651,6 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
 
   return { businessId: BID, getDraft, saveDraft, clearDraft, getData, getProfile, saveProfile, isOwner, canSee, recordSale, recordPurchase, recordExpense, listRecords,
     reportInputs, report, myTotals, homeToday, lipaCustomers, recordLipaPayment, supplierLipaList, recordSupplierPayment, purchaseSpent, canChange, correctRecord, voidRecord, transactions, buildStatement, closeDays, historyView, periodTotals, transactionsView, summariesInRange,
-    listStatements, saveStatement, listRequests, requestStatement, mergeBundle, applyRequests, runRetention, clearAll };
+    listStatements, saveStatement, listRequests, requestStatement, mergeBundle, applyRequests, runRetention, clearAll,
+    listNotifications, unreadNotificationCount, markNotificationsRead };
 }

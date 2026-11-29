@@ -32,11 +32,12 @@ export default function BusinessPerformance({ businessId }) {
       {!data && !err && <p className="muted">Loading…</p>}
       {data && (
         <>
+          <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>{data.kept_note}</div>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
             <div className="card" style={{ flex: 1, minWidth: 180 }}>
               <div className="muted" style={{ fontSize: 12 }}>Net profit · {h.label}{h.complete ? '' : ' (so far)'}</div>
               <div style={{ fontSize: 26, fontWeight: 700, color: h.net_profit < 0 ? '#c62828' : '#2e7d32' }}>{kes(h.net_profit)}</div>
-              <div style={{ fontSize: 13, color: colour(h.net_profit_change_pct) }}>{h.previous_label ? `${arrow(h.net_profit_change_pct)} on ${h.previous_label}` : 'no earlier period'}</div>
+              <div style={{ fontSize: 13, color: colour(h.net_profit_change_pct) }}>{h.comparison === 'available' ? `${arrow(h.net_profit_change_pct)} on ${h.previous_label}` : (h.comparison_note || 'no earlier period')}</div>
             </div>
             <div className="card" style={{ flex: 1, minWidth: 180 }}><div className="muted" style={{ fontSize: 12 }}>Income</div><div style={{ fontSize: 22, fontWeight: 700 }}>{kes(h.income)}</div><div style={{ fontSize: 13, color: colour(h.income_change_pct) }}>{arrow(h.income_change_pct)}</div></div>
             <div className="card" style={{ flex: 1, minWidth: 180 }}><div className="muted" style={{ fontSize: 12 }}>Purchases / Expenses</div><div style={{ fontSize: 16, fontWeight: 700 }}>{kes(h.purchases)} / {kes(h.expenses)}</div></div>
@@ -67,6 +68,7 @@ export default function BusinessPerformance({ businessId }) {
 
           <h4>Lipa Later</h4>
           <p>Customers owe <b>{kes(data.lipa_later.customers_owe)}</b> ({data.lipa_later.customers_count}); {kes(data.lipa_later.customers_overdue)} is over 60 days overdue. The business owes suppliers <b>{kes(data.lipa_later.business_owes)}</b> ({data.lipa_later.suppliers_count}).</p>
+          {(data.lipa_later.expiring_customers_count || data.lipa_later.expiring_suppliers_count) ? <p className="muted">To be removed within 30 days (one year old): {data.lipa_later.expiring_customers_count} customer record(s), {kes(data.lipa_later.expiring_customers_amount)}; {data.lipa_later.expiring_suppliers_count} supplier record(s), {kes(data.lipa_later.expiring_suppliers_amount)}.</p> : null}
 
           {data.selected.cost_breakdown.length > 0 && (<><h4>Where the money went in {data.selected.label}</h4>
             <ul>{data.selected.cost_breakdown.map((c) => <li key={c.label}>{c.label} · {kes(c.amount)} · {c.percent}%</li>)}</ul></>)}

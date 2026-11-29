@@ -189,3 +189,24 @@ export function olderDateBounds(nowMs = Date.now()) {
   const max = R.eatDateString(R.toMs(`${windowStart}T00:00:00+03:00`) - 86400000);
   return { min, max, toMax: R.eatDateString(nowMs), windowStart };
 }
+
+
+// ---------------------------------------------------------------------------------------------- Lipa Later records: removed when one year old (release 4.4)
+// Nothing is kept for more than one year. An UNPAID Lipa Later record (a customer owing, or a supplier owed) is removed ON its sale / purchase date plus one year (29 Feb counts as 28 Feb),
+// on the server and on the phone, and the Owner is warned LIPA_WARNING_DAYS before. The same rule as backend/app/services/retention.py.
+export const LIPA_WARNING_DAYS = 30;
+const parseDay = (day) => { const [y, m, d] = String(day).split('-').map(Number); return Date.UTC(y, m - 1, d); };
+
+/** The day an unpaid Lipa Later record is removed: its sale / purchase day plus one year. */
+export function lipaExpiryDay(recordDay) {
+  const [y, m, d] = String(recordDay).split('-').map(Number);
+  const last = new Date(Date.UTC(y + 1, m, 0)).getUTCDate();                         // days in that month next year (28 for 29 Feb)
+  return `${y + 1}-${String(m).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}`;
+}
+
+/** { expiresOn, daysLeft, expired, warning } for a record sold on `recordDay` (YYYY-MM-DD, EAT) as at `todayDay`. warning: from 30 days before until the day before removal. */
+export function lipaLife(recordDay, todayDay) {
+  const expiresOn = lipaExpiryDay(recordDay);
+  const daysLeft = Math.round((parseDay(expiresOn) - parseDay(todayDay)) / 86400000);
+  return { expiresOn, daysLeft, expired: daysLeft <= 0, warning: daysLeft > 0 && daysLeft <= LIPA_WARNING_DAYS };
+}

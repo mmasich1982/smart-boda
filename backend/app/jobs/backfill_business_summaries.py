@@ -16,7 +16,7 @@ from app.services import business_daily_service as daily
 def backfill_business(db, b: Business, today=None) -> int:
     today = today or daily.eat_today()
     recs, pays, users, spays = record_dicts(db, b.id)
-    first = today - timedelta(days=daily.KEEP_DAYS)
+    first = daily.retention_start(today)                                      # the same date one year ago (release 4.4: never more than one year)
     ids = {r["id"] for r in recs}
     bu_by_id = {u.id: u for u in db.query(BusinessUser).filter_by(business_id=b.id).all()}
     days = defaultdict(set)                                                  # day -> {user_id}
