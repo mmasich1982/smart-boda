@@ -9,21 +9,24 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from fastapi import HTTPException
-from sqlalchemy import func
+from sqlalchemy import func, select, text, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
-from app.models.business import BusinessUser
-from app.models.business_daily import BusinessDailySummary, BusinessRecordTombstone, AppSetting
+from app.models.business import Business, BusinessUser
+from app.models.business_daily import BusinessDailySummary, AppSetting
 from app.models.business_lipa_later import (BusinessLipaLaterRecord, BusinessLipaLaterPayment, BusinessSupplierLipaRecord, BusinessSupplierLipaPayment)
 from app.models.business_ops import BusinessSale, BusinessPurchase, BusinessExpense, SALE, PURCHASE, EXPENSE
 from app.services import business_net_profit_service as npf
 from app.services import retention as ret
+from app.services import line_fingerprints as fp
+from app.services import summary_codec as sc
 
 EAT = npf.EAT
 METHODS = ("CASH", "MPESA", "CARD", "LIPA_LATER")
 METHOD_LABEL = {"CASH": "Cash", "MPESA": "M-Pesa", "CARD": "Card", "LIPA_LATER": "Lipa Later"}
 # RELEASE 4.4: nothing is kept for more than one year from today's date. The first day kept is the same calendar date one year ago (ret.retention_start; it was 366 days).
-TOMBSTONE_DAYS = 7                   # a consolidated line's client id is remembered this long (re-sends after a lost reply)
+FINGERPRINT_DAYS = fp.FINGERPRINT_DAYS      # a consolidated line's client id is remembered this long as an 8-byte fingerprint (re-sends after a lost reply): release 4.5, no table
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 DEFAULT_FEES = [{"from": 4, "to": 6, "fee": 500}, {"from": 7, "to": 9, "fee": 800}, {"from": 10, "to": 12, "fee": 1000}]
 FEES_KEY = "statement_fee_tiers"
@@ -110,10 +113,25 @@ def own_view(row: dict, user_id) -> dict:
             "by_payment_method": [], "cost_breakdown": [], "by_person": [p], "updated_at": row.get("updated_at")}
 
 
-def summary_dicts(rows):
+def team_for(db: Session, business_id) -> list:
+    """The business's team as [{id, full_name, role}]: the names that the compact summary rows no longer carry."""
+    return [{"id": u.id, "full_name": u.full_name, "role": u.role} for u in db.query(BusinessUser).filter_by(business_id=business_id).all()]
+
+
+def _detail_of(r, users=None) -> dict:
+    """{by_payment_method, cost_breakdown, by_person} of a summary row: from the packed field, or from the JSON of a row written before release 4.5."""
+    if r.detail_bin:
+        d = sc.decode(r.detail_bin)
+        d["by_person"] = sc.attach_people(d["by_person"], users)
+        return d
+    return r.detail or {}
+
+
+def summary_dicts(rows, users=None):
+    """Rows as dicts. users = the team ([{id, full_name, role}], see team_for) puts each person's name back on a packed row; pass it wherever names are shown."""
     out = []
     for r in rows:
-        d = r.detail or {}
+        d = _detail_of(r, users)
         out.append({"day": r.day.isoformat(), "income": float(r.income), "purchases": float(r.purchases), "expenses": float(r.expenses), "net_profit": float(r.net_profit),
                     "sales_made": r.sales_made, "purchases_count": r.purchases_count, "expenses_count": r.expenses_count, "by_payment_method": d.get("by_payment_method", []),
                     "cost_breakdown": d.get("cost_breakdown", []), "by_person": d.get("by_person", []), "updated_at": r.updated_at.isoformat() if r.updated_at else None})
@@ -169,7 +187,7 @@ def _store(db: Session, business_id, day: date, merged: dict):
     r = _row_from_merged(day, merged)
     vals = dict(income=Decimal(_c(r["income"])) / 100, purchases=Decimal(_c(r["purchases"])) / 100, expenses=Decimal(_c(r["expenses"])) / 100,
                 net_profit=Decimal(_c(r["income"]) - _c(r["purchases"]) - _c(r["expenses"])) / 100, sales_made=r["sales_made"], purchases_count=r["purchases_count"],
-                expenses_count=r["expenses_count"], detail={"by_payment_method": r["by_payment_method"], "cost_breakdown": r["cost_breakdown"], "by_person": r["by_person"]})
+                expenses_count=r["expenses_count"], detail_bin=sc.encode(r["by_payment_method"], r["cost_breakdown"], r["by_person"]), detail=None)
     if row is None:
         db.add(BusinessDailySummary(business_id=business_id, day=day, **vals))
     else:
@@ -210,6 +228,7 @@ def _purge_counted(db: Session, L: _Lines, today: date, now: datetime) -> int:
     lipa_of_sale = {l.sale_id: l.id for l in db.query(BusinessLipaLaterRecord).filter(BusinessLipaLaterRecord.business_id == L.bid).all()}
     lipa_of_purchase = {l.purchase_id: l.id for l in db.query(BusinessSupplierLipaRecord).filter(BusinessSupplierLipaRecord.business_id == L.bid).all()}
     n = 0
+    gone = []                                                                   # the client ids of the lines deleted tonight (remembered as fingerprints)
     for orm, d in L.recs:
         if orm.summarized_at is None or _day(d["trading_at"]) >= today:
             continue
@@ -219,13 +238,14 @@ def _purge_counted(db: Session, L: _Lines, today: date, now: datetime) -> int:
         if d["kind"] == PURCHASE and d["payment_method"] == "LIPA_LATER" and orm.status != "voided":
             if orm.id in L.supplier_open or lipa_of_purchase.get(orm.id) in pay_today_purchase:
                 continue
-        db.merge(BusinessRecordTombstone(business_id=L.bid, client_id=orm.client_id, purged_at=now))
+        gone.append(orm.client_id)
         lid = lipa_of_sale.get(orm.id) if d["kind"] == SALE else lipa_of_purchase.get(orm.id)
         for pay, _ in (L.pays if d["kind"] == SALE else L.spays):
             if pay.lipa_later_id == lid:
-                db.merge(BusinessRecordTombstone(business_id=L.bid, client_id=pay.client_id, purged_at=now))
+                gone.append(pay.client_id)
         db.delete(orm)                                                        # the Lipa Later record and its payments go with it (ON DELETE CASCADE)
         n += 1
+    remember_lines(db, L.bid, gone, today)
     db.flush()
     return n
 
@@ -234,9 +254,52 @@ def ensure_consolidated(db: Session, business_id, now: datetime = None):
     consolidate_business(db, business_id, now)
 
 
+_LEGACY_TOMBSTONES = True                                                # flips to False by itself once the old table has been dropped (database/smart_bizna/009)
+
+
+def _fingerprints_of(db: Session, business_id):
+    return db.execute(select(Business.recent_line_fingerprints).where(Business.id == business_id)).scalar()
+
+
+def remember_lines(db: Session, business_id, client_ids, today: date):
+    """Remember the client ids of lines just consolidated and deleted (as fingerprints, 7 days) and forget the older ones. One small update of the business's own field;
+    business.updated_at is left as it is (a nightly write must not make the phones think the business changed)."""
+    blob = _fingerprints_of(db, business_id)
+    if not client_ids and not blob:
+        return
+    new = fp.add(blob, today, client_ids) or None
+    if new != (bytes(blob) if blob else None):
+        db.execute(update(Business).where(Business.id == business_id).values(recent_line_fingerprints=new, updated_at=Business.updated_at))
+
+
+def _legacy_seen(db: Session, business_id, client_id) -> bool:
+    """The old business_record_tombstone table, still read for the 7 days after release 4.5 so no re-send is missed. Safe once the table is dropped: the first failed read switches this off."""
+    global _LEGACY_TOMBSTONES
+    if not _LEGACY_TOMBSTONES:
+        return False
+    try:
+        with db.begin_nested():
+            return db.execute(text("SELECT 1 FROM business_record_tombstone WHERE business_id = :b AND client_id = :c LIMIT 1"), {"b": business_id, "c": client_id}).first() is not None
+    except DBAPIError:
+        _LEGACY_TOMBSTONES = False
+        return False
+
+
+def _legacy_purge(db: Session, now: datetime):
+    """Keeps the old table shrinking during its last 7 days (nothing is written to it any more); a no-op once it is dropped."""
+    global _LEGACY_TOMBSTONES
+    if not _LEGACY_TOMBSTONES:
+        return
+    try:
+        with db.begin_nested():
+            db.execute(text("DELETE FROM business_record_tombstone WHERE purged_at < :t"), {"t": now - timedelta(days=FINGERPRINT_DAYS)})
+    except DBAPIError:
+        _LEGACY_TOMBSTONES = False
+
+
 def was_consolidated(db: Session, business_id, client_id) -> bool:
-    """True when a line with this client id was already counted and deleted (a re-send after a lost reply)."""
-    return db.query(BusinessRecordTombstone).filter_by(business_id=business_id, client_id=client_id).first() is not None
+    """True when a line with this client id was already counted and deleted (a re-send after a lost reply): known by its fingerprint, or by the old tombstone table (last 7 days only)."""
+    return fp.contains(_fingerprints_of(db, business_id), client_id) or _legacy_seen(db, business_id, client_id)
 
 
 # ------------------------------------------------------------------------------------------------ reading
@@ -279,7 +342,7 @@ class SummaryView:
         ensure_consolidated(db, business_id, now)
         today = eat_today(now)
         self.users = [{"id": u.id, "full_name": u.full_name, "role": u.role} for u in db.query(BusinessUser).filter_by(business_id=business_id).all()]
-        self.items = summary_dicts(db.query(BusinessDailySummary).filter_by(business_id=business_id).order_by(BusinessDailySummary.day).all()) + live_items(db, business_id, today)
+        self.items = summary_dicts(db.query(BusinessDailySummary).filter_by(business_id=business_id).order_by(BusinessDailySummary.day).all(), self.users) + live_items(db, business_id, today)
         self.activity_records = [{"kind": "SALE", "status": "active", "trading_at": datetime.fromisoformat(i["day"] + "T12:00:00+03:00")} for i in self.items if i["sales_made"]]
 
     def totals(self, start: datetime, end: datetime) -> dict:
@@ -385,7 +448,7 @@ def _expired_lipa(db: Session, today: date):
 
 def purge_retention(db: Session, now: datetime = None) -> dict:
     """Keep exactly one year. Deletes: summaries before the same date one year ago; every sale / purchase / expense line older than that (they can never be counted any more);
-    unpaid Lipa Later records that are one year old today (the sale / purchase line goes with its record and payments by ON DELETE CASCADE); tombstones older than 7 days.
+    unpaid Lipa Later records that are one year old today (the sale / purchase line goes with its record and payments by ON DELETE CASCADE); the old tombstone table's rows older than 7 days (until it is dropped).
     Returns the counts. The figures already counted in a day's summary are not touched."""
     now = now or datetime.now(timezone.utc)
     today = eat_today(now)
@@ -402,7 +465,7 @@ def purge_retention(db: Session, now: datetime = None) -> dict:
     start = npf.eat_day_start(cutoff)
     for M in (BusinessSale, BusinessPurchase, BusinessExpense):
         out["old_lines"] += db.query(M).filter(M.trading_at < start).delete(synchronize_session=False)
-    db.query(BusinessRecordTombstone).filter(BusinessRecordTombstone.purged_at < now - timedelta(days=TOMBSTONE_DAYS)).delete(synchronize_session=False)
+    _legacy_purge(db, now)
     db.commit()
     return out
 

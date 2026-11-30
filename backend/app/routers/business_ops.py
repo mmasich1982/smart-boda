@@ -601,7 +601,7 @@ def _bundle(db, c, kinds, own_only, since):
     sq = db.query(daily.BusinessDailySummary).filter(daily.BusinessDailySummary.business_id == c.biz.id, daily.BusinessDailySummary.day >= first)
     if t:
         sq = sq.filter(daily.BusinessDailySummary.updated_at > t)
-    rows = daily.summary_dicts(sq.order_by(daily.BusinessDailySummary.day).all())
+    rows = daily.summary_dicts(sq.order_by(daily.BusinessDailySummary.day).all(), daily.team_for(db, c.biz.id))      # release 4.5: names are read from the team, the rows no longer carry them
     if own_only:                                             # a Sales/Service Person's phone gets only their OWN figures of each day, never the rest of the team's
         rows = [v for v in (daily.own_view(r, c.bu.id) for r in rows) if v]
     return {"business_id": str(c.biz.id), "records": out_recs, "payments": pays, "supplier_payments": spays, "daily_summaries": rows,

@@ -11,7 +11,8 @@
 # Tile permissions (can the Sales/Service Person see Business Purchases / Business Expenses) are stored here from day one
 # (business default + per-person override, NULL = "Same as business") but are only ENFORCED in a later release.
 import uuid
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Index, CheckConstraint, Numeric, func, text
+from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Index, CheckConstraint, Numeric, LargeBinary, func, text
+from sqlalchemy.orm import deferred
 from sqlalchemy.dialects.postgresql import UUID
 from app.database import Base
 
@@ -56,6 +57,9 @@ class Business(Base):
     created_by_admin_id = Column(UUID(as_uuid=True), ForeignKey("admin_user.id", ondelete="SET NULL"))
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    # RELEASE 4.5: the re-send guard (replaces the business_record_tombstone table): 8-byte fingerprints of the lines consolidated and deleted in the last 7 days, see services/line_fingerprints.py.
+    # Deferred: never loaded with the business row, only read or written by the guard itself.
+    recent_line_fingerprints = deferred(Column(LargeBinary))
     __table_args__ = (
         CheckConstraint("status IN ('pending_setup','activated','inactive')", name="ck_business_status"),
         CheckConstraint("(latitude IS NULL) = (longitude IS NULL)", name="ck_business_gps_pair"),                       # both or neither
