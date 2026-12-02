@@ -3,6 +3,7 @@
 // a Total + Entries Logged card, one row per record). The Owner sees every record with who recorded it; a Sales/Service Person sees only their own.
 import React, { useState } from 'react';
 import { Screen, BackLink, Title, Sub, Card, Row, Tabs, Empty, Hint, Btn, Pager } from './BizUI';
+import { backTo } from '../../navigation/backTo';
 import { RecordRow } from './RecordParts';
 import DailyTotalRow from './DailyTotalRow';
 import { useBizData, useBusinessProfile } from '../../hooks/useBusiness';
@@ -37,7 +38,7 @@ export default function RecordHistoryScreen({ navigation, route }) {
   const pg = paginate(items, page);
   return (
     <Screen>
-      <BackLink label={cfg.backLabel} onPress={() => navigation.navigate(cfg.back)} />
+      <BackLink label={cfg.backLabel} onPress={() => backTo(navigation, cfg.back)} />
       <Title>{cfg.title}</Title>
       <Sub>{owner ? cfg.all : cfg.own}</Sub>
       <Tabs tabs={HIST_TABS} value={key} onChange={(k) => { setKey(k); setPage(1); }} />

@@ -5,6 +5,7 @@
 import React, { useState } from 'react';
 import { View, Text } from 'react-native';
 import { Screen, BackLink, Title, Sub, Card, Row, Section, Tabs, ProfitHero, ShareBar, Btn, Empty, Hint, Pager, s, C } from './BizUI';
+import { backTo } from '../../navigation/backTo';
 import { paginate } from '../../utils/businessLists';
 import { useBizData } from '../../hooks/useBusiness';
 import store from '../../offline/businessRepository';
@@ -46,11 +47,11 @@ export function DailyTradeSummaryScreen({ navigation }) {
     const [a, z] = R.periodBounds('today');
     return { t: await store.report(a, z), meta: (await store.getData()).meta };
   });
-  if (!data) return <Screen><BackLink onPress={() => navigation.navigate('BusinessHome')} /><Hint>Loading…</Hint></Screen>;
+  if (!data) return <Screen><BackLink onPress={() => backTo(navigation, 'BusinessHome')} /><Hint>Loading…</Hint></Screen>;
   const { t } = data;
   return (
     <Screen>
-      <BackLink onPress={() => navigation.navigate('BusinessHome')} />
+      <BackLink onPress={() => backTo(navigation, 'BusinessHome')} />
       <Title>My Daily Trade Summary</Title>
       <StaleNotice meta={data.meta} />
       <ProfitHero title="Today's Net Profit" totals={t} kes={kes} />
@@ -78,11 +79,11 @@ export function YesterdayNetProfitScreen({ navigation }) {
     const [a, z] = R.periodBounds('yesterday');
     return { t: await store.report(a, z), meta: (await store.getData()).meta };
   });
-  if (!data) return <Screen><BackLink onPress={() => navigation.navigate('BusinessHome')} /><Hint>Loading…</Hint></Screen>;
+  if (!data) return <Screen><BackLink onPress={() => backTo(navigation, 'BusinessHome')} /><Hint>Loading…</Hint></Screen>;
   const { t } = data;
   return (
     <Screen>
-      <BackLink onPress={() => navigation.navigate('BusinessHome')} />
+      <BackLink onPress={() => backTo(navigation, 'BusinessHome')} />
       <Title>Yesterday's Net Profit</Title>
       <Sub>Complete financial breakdown for yesterday</Sub>
       <StaleNotice meta={data.meta} />
@@ -111,7 +112,7 @@ export function BusinessFinancialPerformanceScreen({ navigation }) {
   const { data } = useBizData(async () => { const [a, z] = R.periodBounds(period); return { t: await store.report(a, z), meta: (await store.getData()).meta }; }, [period]);
   return (
     <Screen>
-      <BackLink onPress={() => navigation.navigate('BusinessHome')} />
+      <BackLink onPress={() => backTo(navigation, 'BusinessHome')} />
       <Title>My Business Financial Performance</Title>
       <Sub>Your whole business: every Sales/Service Person and you.</Sub>
       <Tabs tabs={PERF_TABS} value={period} onChange={setPeriod} />
@@ -128,7 +129,7 @@ export function BusinessFinancialHistoryScreen({ navigation }) {
   const { data } = useBizData(async () => ({ t: await store.report(range[0], range[1]), meta: (await store.getData()).meta }), [key]);
   return (
     <Screen>
-      <BackLink onPress={() => navigation.navigate('BusinessHome')} />
+      <BackLink onPress={() => backTo(navigation, 'BusinessHome')} />
       <Title>My Business Financial History and Statements</Title>
       <Tabs tabs={FIN_TABS} value={key} onChange={setKey} />
       <Hint style={{ marginBottom: 8 }}>{rangeLabel(range)}</Hint>
@@ -159,7 +160,7 @@ export function BusinessTransactionsScreen({ navigation, route }) {
   const changeFilter = (f) => { setFilter(f); setPage(1); };
   return (
     <Screen>
-      <BackLink label="← Back" onPress={() => navigation.goBack()} />
+      <BackLink label="← Back" onPress={() => backTo(navigation, 'BusinessFinancialHistory')} />
       <Title>Transactions</Title>
       <Hint style={{ marginBottom: 8 }}>{rangeLabel(range)} · individual transactions are shown for today only; earlier days show one daily total.</Hint>
       <Tabs tabs={FILTERS} value={filter} onChange={changeFilter} />

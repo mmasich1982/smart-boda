@@ -8,6 +8,7 @@ import { Screen, BackLink, Title, Sub, Card, Row, Field, Btn, Section, Tabs, Emp
 import { useBizData } from '../../hooks/useBusiness';
 import store, { BusinessRuleError, VOID_REASONS } from '../../offline/businessRepository';
 import { kes, KIND_LABEL, methodLabel } from '../../utils/businessFormat';
+import { backTo } from '../../navigation/backTo';
 
 const say = (e) => (e instanceof BusinessRuleError ? e.message : 'Something went wrong. Please try again.');
 const findRec = async (id) => { const d = await store.getData(); return [...d.sales, ...d.purchases, ...d.expenses].find((r) => r.client_id === id) || null; };
@@ -16,7 +17,7 @@ export function CorrectRecordScreen({ navigation, route }) {
   const { clientId, back } = route.params || {};
   const { data: rec } = useBizData(() => findRec(clientId), [clientId], { pollMs: 0 });
   const [amount, setAmount] = useState(null), [details, setDetails] = useState(null), [pm, setPm] = useState(null), [busy, setBusy] = useState(false);
-  const leave = () => navigation.navigate(back || 'BusinessHome');
+  const leave = () => backTo(navigation, back || 'BusinessHome');   // return to the list we came from; never push a second copy of it
   if (!rec) return <Screen><BackLink label="← Cancel" onPress={leave} /><Empty>Record not found.</Empty></Screen>;
   const isExpense = rec.kind === 'EXPENSE';
   const lipa = (rec.kind === 'SALE' || rec.kind === 'PURCHASE') && rec.payment_method === 'LIPA_LATER';
@@ -48,7 +49,7 @@ export function VoidRecordScreen({ navigation, route }) {
   const { clientId, back } = route.params || {};
   const { data: rec } = useBizData(() => findRec(clientId), [clientId], { pollMs: 0 });
   const [reason, setReason] = useState(VOID_REASONS[0]), [busy, setBusy] = useState(false);
-  const leave = () => navigation.navigate(back || 'BusinessHome');
+  const leave = () => backTo(navigation, back || 'BusinessHome');   // return to the list we came from; never push a second copy of it
   if (!rec) return <Screen><BackLink label="← Cancel" onPress={leave} /><Empty>Record not found.</Empty></Screen>;
   const confirm = async () => {
     setBusy(true);
