@@ -362,6 +362,20 @@ app.include_router(business_lipa_later.router)        # Smart Bizna Lipa Later (
 from app.routers import admin_settings
 app.include_router(admin_settings.router)             # /admin/settings/statement-fees (configurable)
 app.include_router(admin_business_statements.router)  # admin: /admin/business-statements (requests + check a code)
+# ---- Smart Bizna release 5.0: School Canteen / Tuck Shop ----
+from app.routers import canteen as canteen_router, canteen_parent as canteen_parent_router
+from app.services.canteen_core import CanteenError
+app.include_router(canteen_router.admin_list_router)      # admin: /admin/canteen/businesses (before the {business_id} routes)
+app.include_router(canteen_router.admin_router)           # admin: /admin/canteen/{business_id}/... (Smart Bizna Admin configures a school end to end)
+app.include_router(canteen_router.staff_router)           # school staff: /canteen/...
+app.include_router(canteen_parent_router.parent_router)   # Parent API v1 (view only; the Mizizi integration reads the same endpoints later)
+app.include_router(canteen_parent_router.student_router)  # Student API v1
+
+
+@app.exception_handler(CanteenError)
+async def _canteen_error(request: Request, exc: CanteenError):
+    return JSONResponse(status_code=exc.status, content={"detail": exc.detail()})
+
 
 # ---- Admin App: an Administrator signs in to the mobile app with mobile number + PIN ----
 from app.routers import admin_app_auth

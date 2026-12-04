@@ -25,6 +25,21 @@ import BusinessTilePermissions from './pages/BusinessTilePermissions';
 import BusinessTypes from './pages/BusinessTypes';
 import IncomingGroupMemberAdditions from './pages/IncomingGroupMemberAdditions';
 import AdminAppAccess from './pages/AdminAppAccess';   // ADMIN APP: who may use the mobile app (Super Admin only)
+// School Canteen / Tuck Shop (Smart Bizna Release 5.0)
+import CanteenHome from './pages/canteen/CanteenHome';
+import CanteenLayout from './pages/canteen/CanteenLayout';
+import CanteenItems from './pages/canteen/Items';
+import CanteenCategories from './pages/canteen/Categories';
+import CanteenUnits from './pages/canteen/Units';
+import CanteenSuppliers from './pages/canteen/Suppliers';
+import CanteenPriceList from './pages/canteen/PriceList';
+import CanteenStockCount from './pages/canteen/StockCount';
+import CanteenStudents from './pages/canteen/Students';
+import CanteenWallet from './pages/canteen/Wallet';
+import CanteenOutletsSettings from './pages/canteen/OutletsSettings';
+import CanteenNotificationDelivery from './pages/canteen/NotificationDelivery';
+import CanteenReports from './pages/canteen/Reports';
+import CanteenIntegrationClients from './pages/canteen/IntegrationClients';
 
 // ============================================================================
 // ERROR BOUNDARY COMPONENT
@@ -339,6 +354,24 @@ function AppRoutes() {
       <Route path="/businesses/permissions" element={<RequireAuth><Shell><BusinessTilePermissions /></Shell></RequireAuth>} />
       <Route path="/businesses/types" element={<RequireAuth><Shell><BusinessTypes /></Shell></RequireAuth>} />
       <Route path="/businesses/statements" element={<RequireAuth><Shell><BusinessStatementRequests /></Shell></RequireAuth>} />
+      {/* School Canteen / Tuck Shop: pick a school canteen, then its pages (the business id is in the URL) */}
+      <Route path="/canteen" element={<RequireAuth><Shell><CanteenHome /></Shell></RequireAuth>} />
+      <Route path="/canteen/:businessId" element={<RequireAuth><Shell><CanteenLayout /></Shell></RequireAuth>}>
+        <Route index element={<Navigate to="items" replace />} />
+        <Route path="items" element={<CanteenItems />} />
+        <Route path="categories" element={<CanteenCategories />} />
+        <Route path="units" element={<CanteenUnits />} />
+        <Route path="suppliers" element={<CanteenSuppliers />} />
+        <Route path="price-list" element={<CanteenPriceList />} />
+        <Route path="stock-count" element={<CanteenStockCount />} />
+        <Route path="students" element={<CanteenStudents />} />
+        <Route path="wallet" element={<CanteenWallet />} />
+        <Route path="settings" element={<CanteenOutletsSettings />} />
+        <Route path="notifications" element={<CanteenNotificationDelivery />} />
+        <Route path="reports" element={<CanteenReports />} />
+        <Route path="integrations" element={<CanteenIntegrationClients />} />
+        <Route path="*" element={<Navigate to="items" replace />} />
+      </Route>
       <Route path="/admin-app/access" element={<RequireAuth allowedRoles={['super_admin']}><Shell><AdminAppAccess /></Shell></RequireAuth>} />
       {/* Old URLs kept as redirects so existing bookmarks still work */}
       <Route path="/users/active-riders" element={<Navigate to="/riders/active" replace />} />

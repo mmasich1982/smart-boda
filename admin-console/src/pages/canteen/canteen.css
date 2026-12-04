@@ -1,0 +1,41 @@
+/* admin-console/src/pages/canteen/canteen.css - School Canteen admin pages (Lukenya: Schools purple, University green) */
+.cn { --cn-purple: #4b3d8e; --cn-green: #2f7a35; --cn-gold: #d9a21b; --cn-red: #d9434b; --cn-soft: #f0eff7; max-width: 1200px; }
+.cn h1, .cn h2 { color: var(--cn-purple); }
+.cn-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 12px 16px; border-radius: 10px; color: #fff; margin-bottom: 14px; background: linear-gradient(90deg, var(--cn-green), var(--cn-purple)); }
+.cn-head img { height: 40px; background: #fff; border-radius: 6px; padding: 3px; }
+.cn-head h1 { color: #fff; margin: 0; font-size: 1.25rem; flex: 1; min-width: 160px; }
+.cn-head select { padding: 6px; border-radius: 6px; max-width: 100%; }
+.cn-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 16px; }
+.cn-tabs a { padding: 6px 12px; border-radius: 16px; text-decoration: none; color: var(--cn-purple); background: var(--cn-soft); font-size: 0.9rem; }
+.cn-tabs a.active { background: var(--cn-purple); color: #fff; }
+.cn-card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 14px; }
+.cn-row { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 10px; }
+.cn-field { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; min-width: 140px; flex: 1 1 160px; }
+.cn-field input, .cn-field select, .cn-field textarea, .cn input.cn-in, .cn select.cn-in { padding: 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; max-width: 100%; box-sizing: border-box; }
+.cn-field small { color: var(--ink-soft); }
+.cn-table { overflow-x: auto; }
+.cn-table table { min-width: 560px; }
+.cn-btn { background: var(--cn-green); color: #fff; border: none; border-radius: 8px; padding: 9px 16px; font-weight: 600; cursor: pointer; }
+.cn-btn.purple { background: var(--cn-purple); }
+.cn-btn.danger { background: var(--cn-red); }
+.cn-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+.cn-badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 0.75rem; font-weight: 600; background: var(--cn-soft); color: var(--cn-purple); }
+.cn-badge.green { background: #e4f1e5; color: var(--cn-green); }
+.cn-badge.red { background: #fbe4e6; color: #a0242c; }
+.cn-badge.gold { background: #fbf0d3; color: #7a5600; }
+.cn-msg { padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; border: 1px solid; }
+.cn-msg.ok { border-color: #43a047; background: #eef8ef; }
+.cn-msg.err { border-color: #d32f2f; background: #fdeeee; }
+.cn-msg.info { border-color: var(--cn-purple); background: var(--cn-soft); }
+.cn-msg.warn { border-color: var(--cn-gold); background: #fdf6e3; }
+.cn-empty { text-align: center; padding: 28px 12px; color: var(--ink-soft); border: 1px dashed var(--line); border-radius: 10px; }
+.cn-thumb { width: 56px; height: 56px; object-fit: cover; border-radius: 6px; background: var(--cn-soft); }
+.cn-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.cn-tile { display: block; padding: 16px; border-radius: 10px; background: #fff; border: 2px solid var(--cn-soft); text-decoration: none; color: inherit; }
+.cn-tile:hover { border-color: var(--cn-purple); }
+.cn-seg { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+.cn-seg button { padding: 6px 12px; border-radius: 16px; border: 1px solid var(--line); background: #fff; cursor: pointer; }
+.cn-seg button.on { background: var(--cn-purple); color: #fff; border-color: var(--cn-purple); }
+.cn-grid-in { width: 90px; padding: 6px; border: 1px solid var(--line); border-radius: 6px; }
+.cn-grid-in.dirty { border-color: var(--cn-gold); background: #fdf6e3; }
+@media (max-width: 700px) { .cn-head h1 { font-size: 1.05rem; } .cn-field { flex-basis: 100%; } }

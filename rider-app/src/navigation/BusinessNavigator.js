@@ -20,6 +20,7 @@ import { YesterdayNetProfitScreen, DailyTradeSummaryScreen, BusinessFinancialPer
 import { StatementSetupScreen, StatementPreviewScreen, StatementListScreen } from '../screens/business/StatementScreens';
 import { BusinessSwitcherScreen, AllBusinessesScreen } from '../screens/business/BusinessSwitcherScreens';
 import NotificationsScreen from '../screens/business/NotificationsScreen';      // RELEASE 4.4: the bell
+import canteenScreens from './canteenScreens';      // RELEASE 5.0: School Canteen / Tuck Shop screens (guarded inside)
 import chamaScreens from './chamaScreens';      // SMART CABZ: group screens for a business user who is in a group
 
 const Stack = createNativeStackNavigator();
@@ -67,6 +68,7 @@ export default function BusinessNavigator() {
   return (
     <Stack.Navigator key={`${session.id || 'none'}:${session.epoch}`} initialRouteName="BusinessHome" screenOptions={{ headerShown: false, animation: 'fade' }}>
       {Object.keys(BUSINESS_ROUTES).map((name) => <Stack.Screen key={name} name={name} component={GUARDED[name]} />)}
+      {canteenScreens(Stack)}
       {chamaScreens(Stack)}
     </Stack.Navigator>
   );

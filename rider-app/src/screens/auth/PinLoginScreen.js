@@ -33,6 +33,7 @@ import { isPhone, choosePath, messageFor, takeoverQuestion, MESSAGES } from '../
 import { loginWithMobile } from '../../auth/loginApi';
 import { completeLogin } from '../../auth/completeLogin';
 import { getRevoked, takeNotice } from '../../auth/sessionFlags';
+import FamilyLink from '../family/FamilyLink';      // RELEASE 5.0: Parent / Student sign in
 // ✅ REMOVED: checkAndEnforceLock, ensureFreeTrial imports - this is now HomeScreen's responsibility
 
 const { width } = Dimensions.get('window');
@@ -632,6 +633,9 @@ export default function PinLoginScreen({ navigation, route }) {
       <TouchableOpacity style={styles.registerButton} onPress={() => navigation.navigate('LanguageSelection')} disabled={verifying} accessibilityRole="button">
         <Text style={styles.registerText}>New to Smart Apps? <Text style={{ fontWeight: '800' }}>Register</Text></Text>
       </TouchableOpacity>
+
+      {/* RELEASE 5.0: Parents and Students sign in here (their own mobile number + PIN, not the staff sign-in) */}
+      <FamilyLink navigation={navigation} disabled={verifying} />
 
       {/* CUSTOMER CARE FOOTER */}
       <View style={styles.footer}>

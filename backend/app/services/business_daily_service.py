@@ -23,8 +23,8 @@ from app.services import line_fingerprints as fp
 from app.services import summary_codec as sc
 
 EAT = npf.EAT
-METHODS = ("CASH", "MPESA", "CARD", "LIPA_LATER")
-METHOD_LABEL = {"CASH": "Cash", "MPESA": "M-Pesa", "CARD": "Card", "LIPA_LATER": "Lipa Later"}
+METHODS = ("CASH", "MPESA", "CARD", "LIPA_LATER", "WALLET")      # RELEASE 5.0: WALLET appended (School Canteen)
+METHOD_LABEL = {"CASH": "Cash", "MPESA": "M-Pesa", "CARD": "Card", "LIPA_LATER": "Lipa Later", "WALLET": "Wallet"}
 # RELEASE 4.4: nothing is kept for more than one year from today's date. The first day kept is the same calendar date one year ago (ret.retention_start; it was 366 days).
 FINGERPRINT_DAYS = fp.FINGERPRINT_DAYS      # a consolidated line's client id is remembered this long as an 8-byte fingerprint (re-sends after a lost reply): release 4.5, no table
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
@@ -86,7 +86,7 @@ def merge_summaries(items, users=()) -> dict:
     cp = npf._largest_remainder([l["c"] for l in lines], purchases + expenses)
     return {"income": npf.money(income), "purchases": npf.money(purchases), "expenses": npf.money(expenses), "net_profit": npf.money(net), "sales_made": sales_made,
             "purchases_count": pcount, "expenses_count": ecount, "days_with_sales": len(sale_days),
-            "by_payment_method": [{"method": m, "label": METHOD_LABEL[m], "count": by[m]["count"], "amount": npf.money(by[m]["c"]), "percent": pcts[i]} for i, m in enumerate(METHODS)],
+            "by_payment_method": [{"method": m, "label": METHOD_LABEL[m], "count": by[m]["count"], "amount": npf.money(by[m]["c"]), "percent": pcts[i]} for i, m in enumerate(METHODS) if m != "WALLET" or by[m]["count"]],
             "total_received": npf.money(income),
             "cost_breakdown": [{"label": l["label"], "amount": npf.money(l["c"]), "percent": cp[i]} for i, l in enumerate(lines)],
             "by_person": [dict(v, income=npf.money(v["income"]), purchases=npf.money(v["purchases"]), expenses=npf.money(v["expenses"]), costs=npf.money(v["purchases"] + v["expenses"])) for v in person.values()]}

@@ -61,7 +61,7 @@ export function ownView(row, userId) {
  * Money is added in whole cents. Percentages are recomputed with the same whole-number rule. `users` lists everyone (even with no activity) like compute does.
  */
 export function mergeSummaries(list = [], users = []) {
-  const by = {}; R.METHODS.forEach((m) => { by[m] = { count: 0, cents: 0 }; });
+  const by = {}; R.INCOME_METHODS.forEach((m) => { by[m] = { count: 0, cents: 0 }; });
   let income = 0; let purchases = 0; let expenses = 0; let salesMade = 0; let purchasesCount = 0; let expensesCount = 0; const saleDays = new Set();
   const groups = new Map();                                                       // cost_breakdown lines other than Purchases, grouped like compute (collapsed, lower-case)
   const person = {};
@@ -86,15 +86,15 @@ export function mergeSummaries(list = [], users = []) {
       row.purchases_count += Number(p.purchases_count) || 0; row.expenses_count += Number(p.expenses_count) || 0;
     });
   });
-  const methodsTotal = R.METHODS.reduce((s, m) => s + by[m].cents, 0);
+  const methodsTotal = R.INCOME_METHODS.reduce((s, m) => s + by[m].cents, 0);
   const net = income - (purchases + expenses);
-  const pcts = R.largestRemainder(R.METHODS.map((m) => by[m].cents), methodsTotal);
+  const pcts = R.largestRemainder(R.INCOME_METHODS.map((m) => by[m].cents), methodsTotal);
   const lines = (purchases ? [{ label: 'Purchases', cents: purchases }] : [])
     .concat([...groups.values()].sort((x, y) => (y.cents - x.cents) || (x.label < y.label ? -1 : x.label > y.label ? 1 : 0)));
   const cp = R.largestRemainder(lines.map((l) => l.cents), purchases + expenses);
   return {
     income: money(income), purchases: money(purchases), expenses: money(expenses), net_profit: money(net), sales_made: salesMade, purchases_count: purchasesCount, expenses_count: expensesCount, days_with_sales: saleDays.size,
-    by_payment_method: R.METHODS.map((m, i) => ({ method: m, label: R.METHOD_LABEL[m], count: by[m].count, amount: money(by[m].cents), percent: pcts[i] })),
+    by_payment_method: R.INCOME_METHODS.map((m, i) => ({ method: m, label: R.METHOD_LABEL[m], count: by[m].count, amount: money(by[m].cents), percent: pcts[i] })).filter((x) => x.method !== 'WALLET' || x.count || x.amount),
     total_received: money(income),
     cost_breakdown: lines.map((l, i) => ({ label: l.label, amount: money(l.cents), percent: cp[i] })),
     by_person: Object.values(person).map((v) => ({ ...v, income: money(v.income), purchases: money(v.purchases), expenses: money(v.expenses), costs: money(v.purchases + v.expenses) })),

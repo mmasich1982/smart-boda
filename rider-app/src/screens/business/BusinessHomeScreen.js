@@ -22,6 +22,8 @@ import SignInNotice from '../../components/SignInNotice';
 import BusinessGroupSection from './BusinessGroupSection';      // SMART CABZ
 import BellButton from './BellButton';                          // RELEASE 4.4: the bell
 import { kes } from '../../utils/businessFormat';
+import CanteenHomeScreen from '../canteen/CanteenHomeScreen';   // RELEASE 5.0: a school_canteen business opens the Canteen Home
+import { isCanteenBusiness } from '../../utils/canteenRules';
 
 const ROLE = { OWNER: 'Business Owner', SALES_PERSON: 'Sales/Service Person' };
 const tileGrid = { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', marginTop: 4 };
@@ -58,6 +60,8 @@ export default function BusinessHomeScreen({ navigation }) {
     if (!yes) return;
     try { await performLogout(); } catch (e) { /* still leave */ }
   }, []);
+
+  if (loaded && profile && profile.active !== false && isCanteenBusiness(profile)) return <CanteenHomeScreen navigation={navigation} />;      // RELEASE 5.0: school_canteen (business_type_code from /business/me)
 
   if (!loaded || !profile) return <Screen><Title>Smart Bizna</Title><Hint>Loading your business…</Hint></Screen>;
 

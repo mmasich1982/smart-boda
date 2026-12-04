@@ -66,6 +66,7 @@ from app.models.trip import Trip
 from app.models.boda_group import (BodaGroup, GroupSlotRequest, AppNotification, GroupMember)
 from app.models.individual_rider import IndividualRiderPreRegistration   # Individual riders
 from app.models.business import BusinessTypeMaster, Business, BusinessUser   # Smart Bizna
+from app.models import canteen as _canteen_models   # Smart Bizna release 5.0: School Canteen / Tuck Shop tables
 from app.models.business_daily import BusinessDailySummary, AppSetting      # Smart Bizna daily summaries, app settings (release 4.5: the tombstone table is retired)
 from app.models.business_ops import (BusinessSale, BusinessPurchase, BusinessExpense,
                                       BusinessStatementRequest)

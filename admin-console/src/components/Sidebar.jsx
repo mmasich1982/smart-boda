@@ -29,6 +29,11 @@ const SECTIONS = [
     ],
   },
   {
+    // Smart Bizna Release 5.0: school canteen / tuck shop set-up (catalogue, prices, students, wallets, settings).
+    label: '🍎 School Canteen',
+    items: [{ to: '/canteen', label: 'School Canteen / Tuck Shop' }],
+  },
+  {
     label: '👥 Manage Groups',
     items: [
       { to: '/groups/manage', label: 'Manage Groups and Members' },

@@ -16,7 +16,10 @@ import { paymentError as rulesPaymentError } from '../utils/lipaPaymentRules';
 export const EAT_MS = 3 * 3600 * 1000;
 const DAY = 86400000;
 export const METHODS = ['CASH', 'MPESA', 'CARD', 'LIPA_LATER'];
-export const METHOD_LABEL = { CASH: 'Cash', MPESA: 'M-Pesa', CARD: 'Card', LIPA_LATER: 'Lipa Later' };
+export const METHOD_LABEL = { CASH: 'Cash', MPESA: 'M-Pesa', CARD: 'Card', LIPA_LATER: 'Lipa Later', WALLET: 'Wallet' };
+// RELEASE 5.0 (School Canteen): WALLET is a fifth way to pay. It is income on the day it is SPENT (a top-up is only money held for the student). A normal business cannot choose it
+// (METHODS above stays the four a person may pick), but canteen sales that reach the reports with WALLET are counted, and the Wallet row shows only when it has activity.
+export const INCOME_METHODS = [...METHODS, 'WALLET'];
 export const CORRECTION_WINDOW_HOURS = 24;        // (no longer the rule: a record can be changed only on the day it was made, before the end-of-day close)
 export const RETENTION_MONTHS = 3;                // the phone keeps 3 months of DAILY SUMMARIES (plus this month); the server keeps 1 year
 
@@ -82,7 +85,7 @@ const collapse = (s) => String(s || '').trim().split(/\s+/).filter(Boolean).join
 export function compute(records, payments, startMs, endMs, users = [], supplierPayments = []) {
   const liveIds = new Set(records.filter(live).map((r) => String(r.id)));
   const inRng = (t) => { const x = toMs(t); return x >= startMs && x < endMs; };
-  const by = {}; METHODS.forEach((m) => { by[m] = { count: 0, cents: 0 }; });
+  const by = {}; INCOME_METHODS.forEach((m) => { by[m] = { count: 0, cents: 0 }; });
   let purchases = 0, expenses = 0, salesMade = 0;
   const person = {};
   users.forEach((u) => { person[String(u.id)] = { user_id: String(u.id), full_name: u.full_name ?? null, role: u.role ?? null, income: 0, sales_count: 0, costs: 0 }; });
@@ -93,7 +96,7 @@ export function compute(records, payments, startMs, endMs, users = [], supplierP
     const c = cents(r.total);
     if (r.kind === 'SALE') {
       salesMade += 1; P(r.user_id).sales_count += 1;
-      if (['CASH', 'MPESA', 'CARD'].includes(r.payment_method)) { by[r.payment_method].count += 1; by[r.payment_method].cents += c; P(r.user_id).income += c; }
+      if (['CASH', 'MPESA', 'CARD', 'WALLET'].includes(r.payment_method)) { by[r.payment_method].count += 1; by[r.payment_method].cents += c; P(r.user_id).income += c; }
     } else if (r.kind === 'PURCHASE') { if (r.payment_method !== 'LIPA_LATER') { purchases += c; P(r.user_id).costs += c; } }   // a Lipa Later purchase is owed, not a cost, until paid
     else if (r.kind === 'EXPENSE') {
       expenses += c; P(r.user_id).costs += c;
@@ -111,15 +114,15 @@ export function compute(records, payments, startMs, endMs, users = [], supplierP
   supplierPayments.forEach((p) => {                                  // money actually paid out to suppliers: counts on the day it is paid
     if (liveIds.has(String(p.record_id)) && inRng(p.trading_at)) { const c = cents(p.amount); purchases += c; P(p.received_by).costs += c; }
   });
-  const income = METHODS.reduce((s, m) => s + by[m].cents, 0);
+  const income = INCOME_METHODS.reduce((s, m) => s + by[m].cents, 0);
   const net = income - (purchases + expenses);
-  const pcts = largestRemainder(METHODS.map((m) => by[m].cents), income);
+  const pcts = largestRemainder(INCOME_METHODS.map((m) => by[m].cents), income);
   const lines = (purchases ? [{ label: 'Purchases', cents: purchases }] : [])
     .concat([...expGroups.values()].sort((a, b) => (b.cents - a.cents) || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0)));
   const cp = largestRemainder(lines.map((l) => l.cents), purchases + expenses);
   return {
     income: money(income), purchases: money(purchases), expenses: money(expenses), net_profit: money(net), sales_made: salesMade,
-    by_payment_method: METHODS.map((m, i) => ({ method: m, label: METHOD_LABEL[m], count: by[m].count, amount: money(by[m].cents), percent: pcts[i] })),
+    by_payment_method: INCOME_METHODS.map((m, i) => ({ method: m, label: METHOD_LABEL[m], count: by[m].count, amount: money(by[m].cents), percent: pcts[i] })).filter((x) => x.method !== 'WALLET' || x.count || x.amount),
     total_received: money(income),
     cost_breakdown: lines.map((l, i) => ({ label: l.label, amount: money(l.cents), percent: cp[i] })),
     by_person: Object.values(person).map((v) => ({ ...v, income: money(v.income), costs: money(v.costs) })),

@@ -25,6 +25,7 @@ from app.seed import seed_value_preview_config
 from app.seed import seed_ui_strings
 from app.seed import seed_individual_rider_strings   # Individual riders wording (updates/adds keys; run after seed_ui_strings)
 from app.seed import seed_smart_bizna                # Smart Bizna: business types + onboarding wording (run after the two above)
+from app.seed import seed_school_canteen             # Smart Bizna release 5.0: the School Canteen / Tuck Shop business type
 
 def run_all_seeds():
     """Run all seed scripts in order."""
@@ -78,6 +79,10 @@ def run_all_seeds():
         logger.info("\n[+] Seeding Smart Bizna business types and strings...")
         seed_smart_bizna.run()
         logger.info("✓ Smart Bizna seeded")
+
+        logger.info("\n[+] Seeding School Canteen business type (release 5.0)...")
+        seed_school_canteen.run()
+        logger.info("✓ School Canteen seeded")
         
         logger.info("\n" + "=" * 60)
         logger.info("✓ ALL SEEDS COMPLETED SUCCESSFULLY!")

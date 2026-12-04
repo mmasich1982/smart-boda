@@ -160,6 +160,12 @@ const RECORD_TYPE_VALIDATORS = {
     requiredEndpointParams: [],
     description: 'Smart Bizna daily summary (one per person per day; the final one is made at the end-of-day close)',
   },
+  canteen_sale: {                                   // SMART BIZNA RELEASE 5.0 (School Canteen): POST /canteen/sales, idempotent on client_id, sent with offline:true
+    priority: PRIORITY_LEVELS.HIGH,
+    requiredFields: ['rider_id', 'business_id', 'client_id', 'outlet_id', 'lines'],
+    requiredEndpointParams: [],
+    description: 'Smart Bizna canteen sale made offline (Cash, M-Pesa, Card or Lipa Later; never Wallet)',
+  },
   business_lipa_payment: {
     priority: PRIORITY_LEVELS.HIGH,
     requiredFields: ['rider_id', 'business_id', 'client_id', 'sale_client_id', 'amount'],
@@ -420,7 +426,7 @@ export async function getQueuedRecords() {
  * @returns {Promise<Object>} - Comprehensive SyncReport with successfulItems and failedItems arrays
  */
 const AUTH_WAIT_NOTE = 'waiting_for_sign_in';
-const isBusinessItem = (item) => !!item && String(item.endpoint || '').startsWith('/business/');
+const isBusinessItem = (item) => !!item && /^\/(business|canteen)\//.test(String(item.endpoint || ''));      // RELEASE 5.0: canteen sales wait for the sign-in token like every Smart Bizna record
 
 /** Keep an item pending without counting a failure or starting a back-off. */
 async function markWaitingForSignIn(recordId) {

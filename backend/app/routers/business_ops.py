@@ -363,7 +363,7 @@ def create_sale(body: SaleIn, rider=Depends(get_current_rider), bid: Optional[st
     if daily_svc.was_consolidated(db, c.biz.id, body.client_id):                 # already counted in its day's summary and deleted: a re-send is not counted twice
         return {"status": "duplicate", "client_id": body.client_id}
     pm = (body.payment_method or "").upper()
-    if pm not in npf.METHODS:
+    if pm not in npf.METHODS or pm == "WALLET":                     # RELEASE 5.0: WALLET is only used by the canteen sale screen (POST /canteen/sales), which checks the student and the balance
         raise HTTPException(422, "Choose Cash, M-Pesa, Card or Lipa Later.")
     total = _items_total(body.items, allow_negative=False)           # v46 calculator: the sale amount is one positive total
     name = phone = None
@@ -491,6 +491,10 @@ def correct_record(record_client_id: str, body: CorrectIn, rider=Depends(get_cur
         return {"status": "duplicate", "client_id": body.client_id}
     acted = _clock(body.acted_at)                                  # judged by the time the PHONE recorded the correction
     r = _editable(db, c, record_client_id, acted)
+    if r.kind == SALE:
+        from app.services import canteen_sales as _cs                # RELEASE 5.0: a canteen sale moved stock and maybe a wallet, so it is voided and entered again, never edited
+        if _cs.is_canteen_sale(db, c.biz.id, record_client_id):
+            raise HTTPException(409, {"code": "CANTEEN_SALE", "message": "A canteen sale cannot be edited. Void it and record it again."})
     lipa = _lipa_of(db, [r.id]).get(r.id) if r.kind == SALE else (_supplier_lipa_of(db, [r.id]).get(r.id) if r.kind == PURCHASE else None)
     if r.kind == EXPENSE:
         if body.details is not None:
@@ -508,7 +512,7 @@ def correct_record(record_client_id: str, body: CorrectIn, rider=Depends(get_cur
             r.items = [i.model_dump() for i in body.items]
         if body.payment_method is not None:
             pm = body.payment_method.upper()
-            if pm not in npf.METHODS:
+            if pm not in npf.METHODS or pm == "WALLET":
                 raise HTTPException(422, "That payment method is not allowed here.")
             if (pm == "LIPA_LATER") != (r.payment_method == "LIPA_LATER"):          # a purchase needs the supplier's details to go on Lipa Later
                 raise HTTPException(409, "A record cannot be switched to or from Lipa Later. Void it and record it again.")
@@ -535,6 +539,9 @@ def void_record(record_client_id: str, body: VoidIn, rider=Depends(get_current_r
     if lipa is not None and (_paid_sum(db, lipa.id) if r.kind == SALE else _supplier_paid_sum(db, lipa.id)) > 0:
         raise HTTPException(409, {"code": "HAS_PAYMENTS", "message": "A Lipa Later record that already has a payment cannot be voided."})
     r.status, r.version, r.void_reason, r.voided_by, r.voided_at, r.last_change_client_id = VOIDED, r.version + 1, body.reason.strip(), c.bu.id, acted, body.client_id
+    if r.kind == SALE:                                            # RELEASE 5.0: a canteen sale also puts its stock back, refunds its wallet and takes back its points (no-op for any other sale)
+        from app.services import canteen_sales as _cs, canteen_core as _ck
+        _cs.on_business_void(db, c.biz.id, r, _ck.Actor("USER", c.bu.id, c.bu.full_name, c.bu.role))
     if lipa is not None:
         lipa.status = "voided"                                    # leaves the Lipa Later Customers / Suppliers Report
     db.commit()

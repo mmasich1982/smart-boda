@@ -77,6 +77,16 @@ def find_phone_conflict(db: Session, phone, allow_owner_reuse: bool = False):
         return {"where": "business_user", "message": f"This number is already registered to a business user ({bz[0].full_name}) of \u201c{bz[1].business_name}\u201d."}
     if db.query(PinRecoveryRequest.id).filter(_digits_key(PinRecoveryRequest.mobile_number) == k).first():
         return {"where": "pin_recovery", "message": "This number appears in a PIN recovery request."}
+    try:                                                    # RELEASE 5.0 (School Canteen): a parent's or a student's number is one Smart Bizna user already; it cannot be given to anyone else
+        from app.models.canteen import CanteenGuardian, CanteenStudent
+        gd = db.query(CanteenGuardian).filter(CanteenGuardian.phone_key == k).first()
+        if gd:
+            return {"where": "canteen_parent", "message": f"This number is already registered as a parent ({gd.full_name}) in a School Canteen."}
+        st = db.query(CanteenStudent).filter(CanteenStudent.student_phone_key == k).first()
+        if st:
+            return {"where": "canteen_student", "message": f"This number is already registered as the Student app number of {st.full_name} in a School Canteen."}
+    except Exception:                                       # canteen tables not installed yet (migration 010 not run): the rest of the check stands
+        db.rollback()
     return None
 
 

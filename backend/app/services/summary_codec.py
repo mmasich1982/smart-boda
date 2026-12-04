@@ -3,13 +3,13 @@
 # name repeated on every row of every day. They are now packed in a small binary field (business_daily_summary.detail_bin): whole cents as variable-length integers, the payment
 # method as a bit, a cost label as a one-byte code when it is a common one (else the text), a person as the 16 bytes of the user id. NO names are stored: a person's name and role are
 # read from the business's own team list when a row is read (a person can only be deleted before they ever set up, so no summary row can point to a deleted person).
-# Layout (version 1):  0x01 | method mask (1 byte: CASH=1 MPESA=2 CARD=4 LIPA_LATER=8) then per set bit: count, cents | cost lines: n, then per line: label code (0 = text follows:
+# Layout (version 1):  0x01 | method mask (1 byte: CASH=1 MPESA=2 CARD=4 LIPA_LATER=8 WALLET=16, release 5.0) then per set bit: count, cents | cost lines: n, then per line: label code (0 = text follows:
 # length, UTF-8) , cents | people: n, then per person: 16-byte user id, income, sales_count, purchases, expenses, purchases_count, expenses_count   (every number a varint).
 # Plain functions on bytes: no database.
 import uuid
 
 VERSION = 1
-METHODS = ("CASH", "MPESA", "CARD", "LIPA_LATER")
+METHODS = ("CASH", "MPESA", "CARD", "LIPA_LATER", "WALLET")      # RELEASE 5.0: WALLET appended as bit 16 (append only: rows written by 4.5 decode unchanged)
 # Common cost labels as one-byte codes. APPEND ONLY: never reorder or remove (stored rows refer to the position + 1).
 COMMON_LABELS = ("Household", "Electricity", "Water", "City Council", "Hospital", "Rent", "Shop Rent", "Security", "Transport", "Transport & Deliveries", "Airtime & Data",
                  "Airtime & Internet", "Salaries", "Others", "Other", "Packaging", "Cleaning & Supplies", "Business Licence", "Refrigeration Repairs", "Repairs", "Stock", "Wages",

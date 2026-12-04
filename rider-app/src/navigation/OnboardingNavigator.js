@@ -25,6 +25,7 @@ import CreatePinScreen from '../screens/onboarding/CreatePinScreen';
 // The /auth/ version has proper null-checking for route.params
 import PinLoginScreen from '../screens/auth/PinLoginScreen';
 import RestoreAccountScreen from '../screens/auth/RestoreAccountScreen';      // SMART APPS: set up my account on this phone
+import FamilyEntryScreen from '../screens/family/FamilyEntryScreen';      // RELEASE 5.0: Parent / Student sign in (opens ParentNavigator / StudentNavigator)
 import { setAudienceFromStatus } from '../vehicle/vehicleStore';          // SMART CABZ
 import { installSessionLostHandler } from '../auth/sessionLost';            // SMART APPS: one active session per user
 
@@ -232,6 +233,10 @@ export default function OnboardingNavigator() {
         <Stack.Screen 
           name="RestoreAccount" 
           component={RestoreAccountScreen} 
+        />
+        <Stack.Screen
+          name="FamilyEntry"
+          component={FamilyEntryScreen}
         />
         <Stack.Screen 
           name="ForgotPin" 

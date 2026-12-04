@@ -14,6 +14,7 @@ from app.database import Base
 
 SALE, PURCHASE, EXPENSE = "SALE", "PURCHASE", "EXPENSE"
 CASH, MPESA, CARD, LIPA_LATER = "CASH", "MPESA", "CARD", "LIPA_LATER"
+WALLET = "WALLET"          # RELEASE 5.0 (School Canteen): a sale paid from a student's wallet. Sales only: a purchase is never paid by wallet.
 ACTIVE, CORRECTED, VOIDED = "active", "corrected", "voided"
 REQUESTED, READY = "requested", "ready"
 
@@ -55,12 +56,12 @@ class BusinessSale(_Lifecycle, Base):
     kind = SALE
     items = Column(JSONB, nullable=False, default=list)                 # [{"label": "...", "amount": 150.0}]
     total = Column(Numeric(14, 2), nullable=False)
-    payment_method = Column(String(12), nullable=False)                 # CASH | MPESA | CARD | LIPA_LATER
+    payment_method = Column(String(12), nullable=False)                 # CASH | MPESA | CARD | LIPA_LATER | WALLET (release 5.0, canteen sales only)
     __table_args__ = (UniqueConstraint("business_id", "client_id", name="uq_business_sale_client"),
                       Index("ix_business_sale_biz_time", "business_id", "trading_at"),
                       Index("ix_business_sale_biz_updated", "business_id", "updated_at"),
                       CheckConstraint("status IN ('active','corrected','voided')", name="ck_business_sale_status"),
-                      CheckConstraint("payment_method IN ('CASH','MPESA','CARD','LIPA_LATER')", name="ck_business_sale_pm"),
+                      CheckConstraint("payment_method IN ('CASH','MPESA','CARD','LIPA_LATER','WALLET')", name="ck_business_sale_pm"),
                       CheckConstraint("total > 0", name="ck_business_sale_total"))
 
 

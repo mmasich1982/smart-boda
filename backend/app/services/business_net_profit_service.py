@@ -17,8 +17,9 @@ from decimal import Decimal, ROUND_HALF_UP
 
 EAT = timezone(timedelta(hours=3))
 SALE, PURCHASE, EXPENSE = "SALE", "PURCHASE", "EXPENSE"
-METHODS = ("CASH", "MPESA", "CARD", "LIPA_LATER")
-METHOD_LABEL = {"CASH": "Cash", "MPESA": "M-Pesa", "CARD": "Card", "LIPA_LATER": "Lipa Later"}
+METHODS = ("CASH", "MPESA", "CARD", "LIPA_LATER", "WALLET")                  # RELEASE 5.0: WALLET (School Canteen) is the fifth method
+METHOD_LABEL = {"CASH": "Cash", "MPESA": "M-Pesa", "CARD": "Card", "LIPA_LATER": "Lipa Later", "WALLET": "Wallet"}
+INCOME_ON_SALE_DAY = ("CASH", "MPESA", "CARD", "WALLET")   # a wallet sale is income when the money is SPENT (a top-up is never income)
 CORRECTION_WINDOW_HOURS = 24
 
 
@@ -97,7 +98,7 @@ def compute(records, payments, start, end, users=(), supplier_payments=()):
             sales_made += 1
             P(r["user_id"])["sales_count"] += 1
             m = r.get("payment_method")
-            if m in ("CASH", "MPESA", "CARD"):
+            if m in INCOME_ON_SALE_DAY:
                 by_method[m]["count"] += 1
                 by_method[m]["cents"] += c
                 P(r["user_id"])["income"] += c
@@ -126,7 +127,7 @@ def compute(records, payments, start, end, users=(), supplier_payments=()):
     net = income - (purchases + expenses)
     pcts = _largest_remainder([by_method[m]["cents"] for m in METHODS], income)
     pay_rows = [{"method": m, "label": METHOD_LABEL[m], "count": by_method[m]["count"], "amount": money(by_method[m]["cents"]), "percent": pcts[i]}
-                for i, m in enumerate(METHODS)]
+                for i, m in enumerate(METHODS) if m != "WALLET" or by_method[m]["count"]]       # the Wallet row only appears for a business that has wallet sales (other businesses look exactly as in 4.5)
     cost_lines = ([{"label": "Purchases", "cents": purchases}] if purchases else []) + sorted(exp_groups.values(), key=lambda g: (-g["cents"], g["label"]))
     cpct = _largest_remainder([g["cents"] for g in cost_lines], purchases + expenses)
     return {
