@@ -1,4 +1,5 @@
 # backend/app/main.py
+# SMART BIZNA RELEASE 5.5 changes in this file: start-up self-applying upgrade (services/schema_upgrade.py) and the catalogue routers (routers/catalogue.py).
 # ============================================================================
 # CRITICAL FIX: CORS Configuration for credentials with specific origins
 # ============================================================================
@@ -251,6 +252,19 @@ async def startup_event():
         init_db()
         logger.info("✓ Database initialized")
         
+        # RELEASE 5.5: self-applying upgrade (011 wallet payment check, 012 catalogue / one picture). No psql or shell needed; a failed step is logged and the app still starts.
+        try:
+            from app.database import SessionLocal
+            from app.services import schema_upgrade
+            _db = SessionLocal()
+            try:
+                for _step, _msg in schema_upgrade.run(_db).items():
+                    logger.info(f"✓ Upgrade {_step}: {_msg}")
+            finally:
+                _db.close()
+        except Exception as upgrade_error:
+            logger.warning(f"⚠ Start-up upgrade could not run, continuing: {str(upgrade_error)}")
+
         # Seed master data - NON-CRITICAL (will not crash app if it fails)
         # This is idempotent and safe to run multiple times
         try:
@@ -370,6 +384,11 @@ app.include_router(canteen_router.admin_router)           # admin: /admin/cantee
 app.include_router(canteen_router.staff_router)           # school staff: /canteen/...
 app.include_router(canteen_parent_router.parent_router)   # Parent API v1 (view only; the Mizizi integration reads the same endpoints later)
 app.include_router(canteen_parent_router.student_router)  # Student API v1
+# ---- Smart Bizna release 5.5: shared catalogue and the one picture per product ----
+from app.routers import catalogue as catalogue_router
+app.include_router(catalogue_router.public_router)        # public: GET /catalogue/pictures/{fingerprint}.webp (fingerprinted, cached a year)
+app.include_router(catalogue_router.admin_router)         # admin: /admin/catalogue/... (products, pictures, coverage, bulk zip, upgrade status)
+app.include_router(catalogue_router.internal_router)      # POST /internal/canteen/run-due (only when CANTEEN_JOBS_TOKEN is set)
 
 
 @app.exception_handler(CanteenError)

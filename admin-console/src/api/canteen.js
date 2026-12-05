@@ -1,4 +1,5 @@
 // admin-console/src/api/canteen.js
+// SMART BIZNA RELEASE 5.5 adds the shared catalogue calls at the end of this file.
 // Smart Bizna Release 5.0 School Canteen: Smart Bizna Admin API (docs/CANTEEN_API.md section 2).
 // Uses the shared axios client (httpOnly cookie session). Every write carries a client_id so a retry is never applied twice.
 import client from './client';
@@ -74,3 +75,12 @@ export const listOutbox = (b, params) => get(`${base(b)}/outbox`, params);
 
 // Reports (same shape as the staff endpoint: {title, columns:[{key,label}], rows, totals}); wallet-statement needs student_id.
 export const getReport = (b, name, params) => get(`${base(b)}/reports/${encodeURIComponent(name)}`, params);
+
+// Release 5.5: the shared catalogue, one picture per product (/admin/catalogue/...)
+export const listCatalogue = (params) => get('/admin/catalogue/items', params);
+export const createCatalogueItem = (body) => post('/admin/catalogue/items', body);
+export const uploadCataloguePicture = (id, dataBase64) => post(`/admin/catalogue/items/${id}/picture`, { data_base64: dataBase64 });
+export const removeCataloguePicture = (id) => del(`/admin/catalogue/items/${id}/picture`);
+export const bulkCataloguePictures = (zipBase64) => post('/admin/catalogue/bulk-zip', { zip_base64: zipBase64 });
+export const seedCatalogueStarter = () => post('/admin/catalogue/seed-starter', {});
+export const convertLegacyPictures = (limit = 200) => post(`/admin/catalogue/convert-legacy?limit=${limit}`, {});

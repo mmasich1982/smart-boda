@@ -1,4 +1,7 @@
 # backend/app/services/canteen_jobs.py
+# SMART BIZNA RELEASE 5.5 (scope 14.4): the free Render plan has no scheduler, so the jobs also run LAZILY: run_due_lazily() is called when a canteen business's data is read or written and runs that
+#   business's jobs at most once an hour (per server instance; every job is safe to repeat). run_business() is the per-business part of run_all(). A protected web address (POST /internal/canteen/run-due
+#   with the header X-Jobs-Token = the CANTEEN_JOBS_TOKEN setting) runs everything due, for a free scheduled GitHub task or an uptime pinger.
 # SMART BIZNA RELEASE 5.0 (School Canteen): the scheduled work, one function per job so each can be tested. Run by jobs/canteen_nightly.py (hourly is fine: every job is safe to repeat).
 #   release_uncollected   after the pick-up window every pre-order still held is released (the money stays in the wallet)
 #   expire_points         loyalty points older than the expiry months are removed
@@ -70,18 +73,53 @@ def purge_old(db: Session, business_id, today) -> dict:
     return out
 
 
-def run_all(db: Session, now=None) -> dict:
+def run_business(db: Session, b, now=None) -> dict:
+    """Every job for ONE canteen business (pre-order release, point expiry, stock notices, retention, wallet reconciliation). Commits."""
     now = now or K.now()
     today = R.eat_day(now)
+    out = {"released": CS.release_uncollected(db, b.id, now), "points_expired": CS.expire_points(db, b.id, now), "alerts": stock_alerts(db, b.id, today),
+           "purged": purge_old(db, b.id, today), "wallet_mismatches": len(W.reconcile(db, b.id))}
+    db.commit()
+    return out
+
+
+_LAST_RUN = {}
+LAZY_EVERY = timedelta(hours=1)
+
+
+def run_due_lazily(db: Session, business_id, now=None) -> bool:
+    """Run this business's jobs if they have not run in the last hour on this instance. NEVER raises (a job problem must not stop a sale). True when the jobs ran."""
+    now = now or K.now()
+    key = str(business_id)
+    last = _LAST_RUN.get(key)
+    if last and now - last < LAZY_EVERY:
+        return False
+    _LAST_RUN[key] = now                      # set first: a slow or failing run is not retried on every request
+    try:
+        b = db.query(Business).filter(Business.id == business_id, Business.business_type_code == "school_canteen").first()
+        if not b:
+            return False
+        run_business(db, b, now)
+        N.deliver_pending(db)
+        db.commit()
+        return True
+    except Exception:
+        db.rollback()
+        return False
+
+
+def run_all(db: Session, now=None) -> dict:
+    now = now or K.now()
     res = {"businesses": 0, "released": 0, "points_expired": 0, "alerts": 0, "purged": {}, "wallet_mismatches": 0}
     for b in canteen_businesses(db):
         res["businesses"] += 1
-        res["released"] += CS.release_uncollected(db, b.id, now)
-        res["points_expired"] += CS.expire_points(db, b.id, now)
-        res["alerts"] += stock_alerts(db, b.id, today)
-        res["purged"][str(b.id)] = purge_old(db, b.id, today)
-        res["wallet_mismatches"] += len(W.reconcile(db, b.id))
-        db.commit()
+        r = run_business(db, b, now)
+        res["released"] += r["released"]
+        res["points_expired"] += r["points_expired"]
+        res["alerts"] += r["alerts"]
+        res["purged"][str(b.id)] = r["purged"]
+        res["wallet_mismatches"] += r["wallet_mismatches"]
+        _LAST_RUN[str(b.id)] = now
     res["delivered"] = N.deliver_pending(db)
     db.commit()
     return res

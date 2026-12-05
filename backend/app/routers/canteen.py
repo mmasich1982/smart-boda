@@ -40,6 +40,8 @@ def _check_canteen(biz):
 def staff_scope(rider=Depends(get_current_rider), bid: Optional[str] = Depends(business_header), db: Session = Depends(get_db)) -> Scope:
     c = get_ctx(db, rider, bid)
     _check_canteen(c.biz)
+    from app.services import canteen_jobs as J
+    J.run_due_lazily(db, c.biz.id)            # RELEASE 5.5: no scheduler on the free plan, so the due jobs run here, at most once an hour per school (never raises)
     return Scope(db, c.biz, c.bu, K.Actor("USER", c.bu.id, c.bu.full_name, c.bu.role))
 
 

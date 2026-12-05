@@ -15,6 +15,7 @@ import { ActiveRidersScreen, IndividualRidersScreen } from '../screens/admin/Adm
 import { RegisterBusinessScreen, BusinessesListScreen, TilePermissionsScreen, BusinessTypesScreen, StatementRequestsScreen } from '../screens/admin/AdminBusinessScreens';
 import { BusinessesMapScreen } from '../screens/admin/AdminBusinessMapScreen';
 import { ManageGroupsScreen, IncomingAdditionsScreen } from '../screens/admin/AdminGroupScreens';
+import { AdminCanteenPickScreen, AdminCanteenHomeScreen, AdminCanteenItemsScreen, AdminCanteenItemScreen, AdminCanteenListScreen, AdminCanteenCatalogueScreen } from '../screens/admin/AdminCanteenScreens';   // RELEASE 5.5
 
 const Stack = createNativeStackNavigator();
 
@@ -37,6 +38,7 @@ export const ADMIN_ROUTES = {
   ActiveRiders: ActiveRidersScreen, IndividualRiders: IndividualRidersScreen,
   RegisterBusiness: RegisterBusinessScreen, BusinessesList: BusinessesListScreen, BusinessesMap: BusinessesMapScreen, TilePermissions: TilePermissionsScreen, BusinessTypes: BusinessTypesScreen, StatementRequests: StatementRequestsScreen,
   ManageGroups: ManageGroupsScreen, IncomingAdditions: IncomingAdditionsScreen,
+  AdminCanteenPick: AdminCanteenPickScreen, AdminCanteenCatalogue: AdminCanteenCatalogueScreen, AdminCanteenHome: AdminCanteenHomeScreen, AdminCanteenItems: AdminCanteenItemsScreen, AdminCanteenItem: AdminCanteenItemScreen, AdminCanteenList: AdminCanteenListScreen,
 };
 // the names the tests rely on (AdminNavigator.routes.js) and the screens registered here must be the same list
 if (Object.keys(ROUTE_NAMES).sort().join() !== Object.keys(ADMIN_ROUTES).sort().join()) console.warn('[AdminNavigator] AdminNavigator.routes.js and ADMIN_ROUTES differ');

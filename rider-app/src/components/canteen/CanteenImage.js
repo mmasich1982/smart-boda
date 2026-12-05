@@ -1,21 +1,32 @@
 // rider-app/src/components/canteen/CanteenImage.js
-// SMART BIZNA RELEASE 5.0: an item picture. The picture routes need the sign-in token, so the request carries the headers the client gives (staff: rider token +
-// X-Business-Id; parent/student: their own token). A missing picture, a 404 or no internet shows the category placeholder instead (never a broken image).
+// SMART BIZNA RELEASE 5.5: an item picture. The picture now has a PUBLIC, fingerprinted address (item.picture_url, e.g. /catalogue/pictures/<fingerprint>.webp), so a plain <Image> shows it with no sign-in
+// header (the web build ignores image headers, which is why pictures never appeared on the sales screen in 5.0). The picture is loaded from `url` (or `item.picture_url`); a 5.0-style `image` map is still
+// understood and then loaded with the sign-in headers as before. No picture, a 404 or no internet shows the category placeholder (never a broken image). `refreshKey` (any value) re-loads a picture at once
+// after an upload: the address changes with the picture, so the new one shows immediately.
 import React, { useEffect, useState } from 'react';
 import { View, Text, Image } from 'react-native';
 import { absoluteUrl } from '../../offline/canteenClient';
 import { placeholderIcon } from '../../utils/canteenRules';
+import { pictureSource } from './CanteenImage.pure';
 
-export default function CanteenImage({ image, item, categories, client, size = 256, box = 64, radius = 10 }) {
+export { pictureSource };
+
+export default function CanteenImage({ url, image, item, categories, client, size = 256, box = 64, radius = 10, refreshKey }) {
+  const src = pictureSource({ url, image, item, size });
   const [headers, setHeaders] = useState(null);
   const [failed, setFailed] = useState(false);
-  const url = image && (image[size] || image[String(size)] || image[256] || image['256'] || image[96] || image['96']);
-  useEffect(() => { let on = true; setFailed(false); if (client && url) client.imageHeaders().then((h) => on && setHeaders(h)).catch(() => on && setHeaders({})); return () => { on = false; }; }, [client, url]);
-  const ready = !!url && !failed && (!client || headers);
+  useEffect(() => { setFailed(false); }, [src.uri, refreshKey]);
+  useEffect(() => {
+    let on = true;
+    if (client && src.uri && src.needsAuth) client.imageHeaders().then((h) => on && setHeaders(h)).catch(() => on && setHeaders({}));
+    return () => { on = false; };
+  }, [client, src.uri, src.needsAuth]);
+  const ready = !!src.uri && !failed && (!src.needsAuth || !client || headers);
+  const uri = ready ? absoluteUrl(src.uri) : null;
   return (
-    <View style={{ width: box, height: box, borderRadius: radius, backgroundColor: '#f0eff7', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+    <View style={{ width: box, height: box, borderRadius: radius, backgroundColor: '#fff', borderWidth: 1, borderColor: '#eceaf4', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
       {ready
-        ? <Image source={{ uri: absoluteUrl(url), headers: headers || undefined }} onError={() => setFailed(true)} style={{ width: box, height: box }} resizeMode="cover" accessibilityLabel={item && item.name} />
+        ? <Image source={{ uri, headers: src.needsAuth ? (headers || undefined) : undefined }} onError={() => setFailed(true)} style={{ width: box, height: box }} resizeMode="contain" accessibilityLabel={item && item.name} />
         : <Text style={{ fontSize: Math.round(box * 0.5) }} accessibilityLabel={item && item.name}>{placeholderIcon(item, categories)}</Text>}
     </View>
   );

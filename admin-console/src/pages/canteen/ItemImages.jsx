@@ -1,14 +1,15 @@
 // admin-console/src/pages/canteen/ItemImages.jsx
-// Item pictures per segment (DEFAULT / SCHOOL / UNIVERSITY). Client-side checks first (is an image, at least 600 px wide);
-// the server then checks the white background (IMAGE_NOT_WHITE) and size (IMAGE_TOO_SMALL) and its message is shown as is.
-import React, { useRef, useState } from 'react';
+// SMART BIZNA RELEASE 5.5: ONE picture per product (the DEFAULT / SCHOOL / UNIVERSITY choice is gone; the same product has the same picture in every school).
+// Client-side checks first (is an image, at least 600 px wide); the server then checks the white background (IMAGE_NOT_WHITE) and size (IMAGE_TOO_SMALL) and its message is shown as is.
+// The picture is shown AT ONCE after "Picture saved. 600×676": from the file just chosen, and then from the picture's own public address (/catalogue/pictures/<fingerprint>.webp) that the server
+// returns, which is also what the item shows when it is opened again and what the phone's sales screen shows. (5.0 looked for an address the server never sent, so a saved picture vanished on reopening.)
+import React, { useEffect, useRef, useState } from 'react';
 import client from '../../api/client';
 import { uploadItemImage, removeItemImage } from '../../api/canteen';
 import { errMsg, errCode } from './useCanteenResource';
 import { Notice } from './ui';
 
-const SEGMENTS = ['DEFAULT', 'SCHOOL', 'UNIVERSITY'];
-const MIN_WIDTH = 600;
+export const MIN_WIDTH = 600;
 
 export function absUrl(u) {
   if (!u) return '';
@@ -16,7 +17,7 @@ export function absUrl(u) {
   return `${(client.defaults.baseURL || '').replace(/\/$/, '')}${u.startsWith('/') ? '' : '/'}${u}`;
 }
 
-function readFile(file) {
+export function readFile(file) {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(String(r.result));
@@ -25,7 +26,7 @@ function readFile(file) {
   });
 }
 
-function measure(dataUrl) {
+export function measure(dataUrl) {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
@@ -34,21 +35,17 @@ function measure(dataUrl) {
   });
 }
 
-function currentImage(item, segment) {
-  const seg = item?.images && item.images[segment];
-  if (seg) return seg[256] || seg['256'] || seg[96] || (typeof seg === 'string' ? seg : '');
-  if (segment === 'DEFAULT' && item?.image) return item.image[256] || item.image['256'] || '';
-  return '';
-}
+/** The line shown after a save: "Picture saved. 600×676". */
+export const savedLine = (r, width, height) => `Picture saved. ${r?.width ?? width}×${r?.height ?? height}`;
 
-export default function ItemImages({ businessId, item, onChanged }) {
-  const [segment, setSegment] = useState('DEFAULT');
+/** The picture panel for one thing that has ONE picture. `current` is its public address (picture_url) or ''. `onUpload(base64)` and `onRemove()` call the server; onUpload returns the server's answer. */
+export function PicturePanel({ name, current, onUpload, onRemove, onChanged, title = 'Pictures' }) {
   const [msg, setMsg] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [broken, setBroken] = useState({});
-  const [fresh, setFresh] = useState({});
+  const [broken, setBroken] = useState(false);
+  const [shown, setShown] = useState(current ? absUrl(current) : '');
   const fileRef = useRef(null);
-  const shown = fresh[segment] ?? currentImage(item, segment);
+  useEffect(() => { if (current) { setShown(absUrl(current)); setBroken(false); } else if (!busy) setShown(''); }, [current]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function onFile(e) {
     const file = e.target.files && e.target.files[0];
@@ -58,20 +55,24 @@ export default function ItemImages({ businessId, item, onChanged }) {
     setBusy(true);
     try {
       const dataUrl = await readFile(file);
-      const { width } = await measure(dataUrl);
+      const { width, height } = await measure(dataUrl);
       if (width < MIN_WIDTH) { setMsg({ ok: false, text: `The picture is ${width}px wide. It must be at least ${MIN_WIDTH}px wide.` }); return; }
-      const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
-      const r = await uploadItemImage(businessId, item.id, segment, base64);
-      setFresh((f) => ({ ...f, [segment]: dataUrl }));
-      setBroken((b) => ({ ...b, [segment]: false }));
-      const pct = r && r.white_pct !== undefined ? `, white background ${r.white_pct}%` : '';
-      setMsg({ ok: true, text: `${segment} picture saved (${r?.width ?? width} x ${r?.height ?? '?'} px${pct}).` });
-      if (onChanged) onChanged();
+      const r = await onUpload(dataUrl.slice(dataUrl.indexOf(',') + 1));
+      setShown(dataUrl);                                  // visible this instant, from the chosen file ...
+      setBroken(false);
+      if (r && r.picture_url) {                           // ... and from the server's own address as soon as it is ready (the address changes with the picture, so there is no stale copy)
+        const img = new Image();
+        img.onload = () => setShown(absUrl(r.picture_url));
+        img.src = absUrl(r.picture_url);
+      }
+      const pct = r && r.white_pct !== undefined && r.white_pct !== null ? ` White background ${r.white_pct}%.` : '';
+      setMsg({ ok: true, text: `${savedLine(r, width, height)}${pct}` });
+      if (onChanged) onChanged(r);
     } catch (err) {
       const code = errCode(err);
       const d = err?.response?.data?.detail;
       const pct = d && typeof d === 'object' && d.white_pct !== undefined ? ` White background: ${d.white_pct}%.` : '';
-      const prefix = code === 'IMAGE_NOT_WHITE' || code === 'IMAGE_TOO_SMALL' ? '' : 'Upload failed. ';
+      const prefix = ['IMAGE_NOT_WHITE', 'IMAGE_TOO_SMALL', 'PICTURE_MANAGED_BY_ADMIN'].includes(code) ? '' : 'Upload failed. ';
       setMsg({ ok: false, text: `${prefix}${errMsg(err, 'The picture was not accepted.')}${pct}` });
     } finally {
       setBusy(false);
@@ -80,38 +81,43 @@ export default function ItemImages({ businessId, item, onChanged }) {
   }
 
   async function remove() {
-    if (!window.confirm(`Remove the ${segment} picture?`)) return;
+    if (!window.confirm(`Remove the picture of ${name}?`)) return;
     setBusy(true); setMsg(null);
     try {
-      await removeItemImage(businessId, item.id, segment);
-      setFresh((f) => ({ ...f, [segment]: '' }));
-      setMsg({ ok: true, text: `${segment} picture removed.` });
-      if (onChanged) onChanged();
+      await onRemove();
+      setShown('');
+      setMsg({ ok: true, text: 'Picture removed.' });
+      if (onChanged) onChanged(null);
     } catch (err) { setMsg({ ok: false, text: errMsg(err, 'The picture could not be removed.') }); }
     finally { setBusy(false); }
   }
 
   return (
     <div className="cn-card">
-      <h3 style={{ marginTop: 0 }}>Pictures</h3>
-      <p className="muted">Use a clear photo on a white background, at least {MIN_WIDTH}px wide. An outlet shows the SCHOOL or UNIVERSITY picture for its level, otherwise the DEFAULT one, otherwise the category placeholder.</p>
-      <div className="cn-seg" role="tablist" aria-label="Picture segment">
-        {SEGMENTS.map((s) => (
-          <button key={s} type="button" role="tab" aria-selected={segment === s} className={segment === s ? 'on' : ''} onClick={() => { setSegment(s); setMsg(null); }}>{s}</button>
-        ))}
-      </div>
+      <h3 style={{ marginTop: 0 }}>{title}</h3>
+      <p className="muted">Use a clear photo on a white background, at least {MIN_WIDTH}px wide. One picture is used everywhere this product is sold: on the sales screen of every phone, with its price and the stock left.</p>
       <Notice msg={msg} onClose={() => setMsg(null)} />
       <div className="cn-row">
-        {shown && !broken[segment]
-          ? <img className="cn-thumb" style={{ width: 96, height: 96 }} src={fresh[segment] ? shown : absUrl(shown)} alt={`${segment} picture of ${item.name}`} onError={() => setBroken((b) => ({ ...b, [segment]: true }))} />
-          : <span className="muted">No {segment} picture.</span>}
+        {shown && !broken
+          ? <img className="cn-thumb" style={{ width: 160, height: 160, objectFit: 'contain', background: '#fff', border: '1px solid var(--line)' }} src={shown} alt={`Picture of ${name}`} onError={() => setBroken(true)} />
+          : <span className="muted">No picture yet.</span>}
         <label className="cn-field">
-          <span>Choose a picture for {segment}</span>
+          <span>Choose a picture</span>
           <input ref={fileRef} type="file" accept="image/*" onChange={onFile} disabled={busy} />
         </label>
         <button type="button" className="cn-btn danger" disabled={busy || !shown} onClick={remove}>Remove picture</button>
       </div>
       {busy && <p className="muted" role="status">Working…</p>}
     </div>
+  );
+}
+
+/** The picture of one school item (what ItemForm shows). */
+export default function ItemImages({ businessId, item, onChanged }) {
+  return (
+    <PicturePanel name={item.name} current={item.picture_url}
+      onUpload={(b64) => uploadItemImage(businessId, item.id, 'DEFAULT', b64)}
+      onRemove={() => removeItemImage(businessId, item.id, 'DEFAULT')}
+      onChanged={onChanged} />
   );
 }

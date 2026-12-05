@@ -1,4 +1,5 @@
 // admin-console/src/pages/canteen/Items.jsx
+// SMART BIZNA RELEASE 5.5: the list thumbnail uses picture_url (the one public picture address).
 // Catalogue items: search, filter by category and audience (School / University / Both), create / edit, starter catalogue.
 import React, { useState } from 'react';
 import { useParams } from 'react-router-dom';
@@ -9,6 +10,7 @@ import ItemForm from './ItemForm';
 import { absUrl } from './ItemImages';
 
 function thumb(it) {
+  if (it.picture_url) return absUrl(it.picture_url);          // RELEASE 5.5: the one public picture address
   const u = it.image && (it.image[96] || it.image['96'] || it.image[256] || it.image['256']);
   return u ? absUrl(u) : '';
 }

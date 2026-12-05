@@ -1,9 +1,12 @@
 # backend/app/services/canteen_image.py
+# SMART BIZNA RELEASE 5.5 adds process_one(): the ONE shared picture (320 x 320 WebP, scope D18). process() (three sizes) stays only so 5.0 callers and tests keep working.
 # SMART BIZNA RELEASE 5.0: item pictures. A picture is accepted only on a pure-white (#FFFFFF) background: near-white (>= 245 in every channel along the border) is normalised to 255,
 # anything else is refused. Minimum 600 px on the short side (1000 recommended). Three WebP sizes are stored (512 / 256 / 96, square on white); the original upload is not kept.
 # Needs Pillow. No database.
+import hashlib
 import io
 
+ONE_SIZE = 320                      # RELEASE 5.5: the single shared picture size
 MIN_SIDE = 600
 RECOMMENDED_SIDE = 1000
 SIZES = (512, 256, 96)
@@ -65,8 +68,8 @@ def _normalise_near_white(im):
     return Image.composite(white, im, mask)
 
 
-def process(data: bytes) -> dict:
-    """-> {img_512, img_256, img_96 (WebP bytes), width, height, white_pct, warning}. Raises ImageRefused."""
+def _prepare(data: bytes):
+    """Open, flatten on white, check size and white edge, normalise the white and make it square. -> (square image, width, height, white_pct). Raises ImageRefused."""
     from PIL import Image
     im = _flatten_on_white(_open(data))
     w, h = im.size
@@ -79,10 +82,35 @@ def process(data: bytes) -> dict:
     side = max(w, h)
     sq = Image.new("RGB", (side, side), (255, 255, 255))
     sq.paste(im, ((side - w) // 2, (side - h) // 2))
-    out = {}
-    for s in SIZES:
-        buf = io.BytesIO()
-        sq.resize((s, s), Image.LANCZOS).save(buf, "WEBP", quality=88, method=4)
-        out[f"img_{s}"] = buf.getvalue()
+    return sq, w, h, pct
+
+
+def _webp(sq, size):
+    from PIL import Image
+    buf = io.BytesIO()
+    sq.resize((size, size), Image.LANCZOS).save(buf, "WEBP", quality=88, method=4)
+    return buf.getvalue()
+
+
+def process(data: bytes) -> dict:
+    """RELEASE 5.0 (kept): -> {img_512, img_256, img_96 (WebP bytes), width, height, white_pct, warning}. Raises ImageRefused."""
+    sq, w, h, pct = _prepare(data)
+    out = {f"img_{s}": _webp(sq, s) for s in SIZES}
     out.update(width=w, height=h, white_pct=round(pct, 2), warning=None if min(w, h) >= RECOMMENDED_SIDE else f"{RECOMMENDED_SIDE} px or more is recommended.")
     return out
+
+
+def process_one(data: bytes) -> dict:
+    """RELEASE 5.5: the ONE shared picture. -> {webp (320 x 320 WebP bytes), fingerprint (sha-256 hex of those bytes), width, height (of the upload), white_pct, warning}. Raises ImageRefused."""
+    sq, w, h, pct = _prepare(data)
+    webp = _webp(sq, ONE_SIZE)
+    return {"webp": webp, "fingerprint": hashlib.sha256(webp).hexdigest(), "width": w, "height": h, "white_pct": round(pct, 2),
+            "warning": None if min(w, h) >= RECOMMENDED_SIDE else f"{RECOMMENDED_SIDE} px or more is recommended."}
+
+
+def shrink_existing(webp_bytes: bytes) -> dict:
+    """RELEASE 5.5 upgrade: turn a picture the 5.0 release already validated and stored (the 512 px WebP) into the one 320 px picture. No white check (it was done at upload)."""
+    from PIL import Image
+    im = _open(webp_bytes).convert("RGB")
+    out = _webp(im, ONE_SIZE)
+    return {"webp": out, "fingerprint": hashlib.sha256(out).hexdigest(), "width": im.size[0], "height": im.size[1], "white_pct": None, "warning": None}

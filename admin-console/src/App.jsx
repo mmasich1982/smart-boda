@@ -40,6 +40,7 @@ import CanteenOutletsSettings from './pages/canteen/OutletsSettings';
 import CanteenNotificationDelivery from './pages/canteen/NotificationDelivery';
 import CanteenReports from './pages/canteen/Reports';
 import CanteenIntegrationClients from './pages/canteen/IntegrationClients';
+import CanteenCatalogue from './pages/canteen/Catalogue';          // Release 5.5: shared catalogue, one picture per product
 
 // ============================================================================
 // ERROR BOUNDARY COMPONENT
@@ -355,6 +356,7 @@ function AppRoutes() {
       <Route path="/businesses/types" element={<RequireAuth><Shell><BusinessTypes /></Shell></RequireAuth>} />
       <Route path="/businesses/statements" element={<RequireAuth><Shell><BusinessStatementRequests /></Shell></RequireAuth>} />
       {/* School Canteen / Tuck Shop: pick a school canteen, then its pages (the business id is in the URL) */}
+      <Route path="/canteen/catalogue" element={<RequireAuth><Shell><CanteenCatalogue /></Shell></RequireAuth>} />
       <Route path="/canteen" element={<RequireAuth><Shell><CanteenHome /></Shell></RequireAuth>} />
       <Route path="/canteen/:businessId" element={<RequireAuth><Shell><CanteenLayout /></Shell></RequireAuth>}>
         <Route index element={<Navigate to="items" replace />} />

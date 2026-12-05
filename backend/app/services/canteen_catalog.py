@@ -1,4 +1,6 @@
 # backend/app/services/canteen_catalog.py
+# SMART BIZNA RELEASE 5.5 changes in this file: pictures come from the shared catalogue (one 320 px picture, public fingerprinted address in picture_url); every item, grid tile and search row also
+#   carries reorder_level and stock_state (OUT/CRITICAL/LOW/NEAR/OK) so the sales screen can warn the Sales Person; set_image / remove_image delegate to services/catalogue.py.
 # SMART BIZNA RELEASE 5.0 (School Canteen): the catalogue (units, categories, items, suppliers, price list, pictures), students, guardians and the CSV import, the starter catalogue,
 # and what the sales screen reads (bootstrap, the 12-picture grid, search). Owner and Smart Bizna Admin write; everyone in the business reads. Every change is audited with who did it.
 import csv
@@ -12,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models import canteen as M
-from app.services import canteen_core as K, canteen_rules as R, canteen_image as IMG
+from app.services import canteen_core as K, canteen_rules as R, canteen_image as IMG, catalogue as CAT   # RELEASE 5.5: catalogue = the one shared picture per product
 
 # The starter catalogue (27 products from the school's own list). NO prices and NO pictures: the school sets prices, and packshots are supplied separately (white background).
 # Mountain Dew and the Schweppes range are University-only (audience UNIVERSITY); everything else is for both. Names marked ? are to be confirmed with the school.
@@ -94,10 +96,13 @@ def save_simple(db: Session, business_id, what, body: dict, actor: K.Actor, obj_
 
 
 # ------------------------------------------------------------------------------------------------- items
-def item_dict(it: M.CanteenItem, price=None, qty=None, has_image=False, supplier_prices=None, prices=None):
+def item_dict(it: M.CanteenItem, price=None, qty=None, has_image=False, supplier_prices=None, prices=None, fingerprint=None):
     d = {"id": str(it.id), "name": it.name, "sku": it.sku, "category_id": str(it.category_id) if it.category_id else None, "unit_id": str(it.unit_id) if it.unit_id else None, "family": it.family,
          "audience": it.audience, "active": it.active, "reorder_level": float(it.reorder_level), "reorder_qty": float(it.reorder_qty), "expiry_date": it.expiry_date.isoformat() if it.expiry_date else None,
-         "pinned_outlets": it.pinned_outlets or [], "note": it.note, "has_image": has_image}
+         "pinned_outlets": it.pinned_outlets or [], "note": it.note, "has_image": bool(has_image or fingerprint),
+         "picture_url": CAT.picture_url(fingerprint), "picture_version": fingerprint[:12] if fingerprint else None}
+    if qty is not None:
+        d["stock_state"] = R.stock_state(qty, it.reorder_level)
     if price is not None:
         d["price"] = float(price)
     if qty is not None:
@@ -138,6 +143,7 @@ def save_item(db: Session, business_id, body: dict, actor: K.Actor, item_id=None
             v = date.fromisoformat(v) if v else None
         setattr(it, f, v)
     db.flush()
+    CAT.link_if_catalogue_exists(db, it)          # RELEASE 5.5: a product already in the shared catalogue brings its picture
     K.audit(db, business_id, actor, "SAVE_ITEM", "canteen_item", it.id, {k: str(body.get(k)) for k in body})
     _commit(db, "An item with this name already exists.")
     return item_dict(it)
@@ -177,54 +183,52 @@ def item_detail(db: Session, business_id, item_id):
         raise K.CanteenError("NOT_FOUND", "Item not found.", 404)
     prices = [{"outlet_id": str(p.outlet_id), "selling_price": float(p.selling_price)} for p in db.query(M.CanteenItemPrice).filter_by(item_id=it.id).all()]
     sup = [{"supplier_id": str(s.supplier_id), "buy_price": float(s.buy_price), "preferred": s.preferred} for s in db.query(M.CanteenItemSupplier).filter_by(item_id=it.id).all()]
-    imgs = [r[0] for r in db.query(M.CanteenItemImage.segment).filter_by(item_id=it.id).all()]
-    d = item_dict(it, supplier_prices=sup, prices=prices, has_image=bool(imgs))
-    d["image_segments"] = imgs
+    fp = CAT.fingerprint_for_item(db, it.id)
+    if not fp and db.query(M.CanteenItemImage.id).filter_by(item_id=it.id).first():      # a 5.0 picture not converted yet: convert it now
+        CAT.convert_item_legacy(db, it)
+        db.commit()
+        fp = CAT.fingerprint_for_item(db, it.id)
+    d = item_dict(it, supplier_prices=sup, prices=prices, has_image=bool(fp), fingerprint=fp)
+    d["image_segments"] = ["DEFAULT"] if fp else []      # one picture per product from 5.5 (the three segments of 5.0 are gone)
     return d
 
 
 def list_items(db: Session, business_id, outlet=None):
     items = db.query(M.CanteenItem).filter_by(business_id=business_id).order_by(M.CanteenItem.name).all()
-    with_img = {r[0] for r in db.query(M.CanteenItemImage.item_id).filter_by(business_id=business_id).all()}
+    fps = CAT.fingerprints_for_business(db, business_id)
+    legacy = {str(r[0]) for r in db.query(M.CanteenItemImage.item_id).filter_by(business_id=business_id).all()} - set(fps)
+    if legacy:                                          # 5.0 pictures of this school not yet converted: convert a small batch now, the rest on the next reads
+        CAT.convert_legacy(db, business_id, limit=40)
+        fps = CAT.fingerprints_for_business(db, business_id)
     prices = {p.item_id: p.selling_price for p in db.query(M.CanteenItemPrice).filter_by(outlet_id=outlet.id).all()} if outlet else {}
     levels = {v.item_id: v.qty for v in db.query(M.CanteenStockLevel).filter_by(outlet_id=outlet.id).all()} if outlet else {}
     out = []
     for it in items:
         if outlet and not R.audience_ok(it.audience, outlet.level):
             continue
-        out.append(item_dict(it, prices.get(it.id), levels.get(it.id, 0) if outlet else None, it.id in with_img))
+        out.append(item_dict(it, prices.get(it.id), levels.get(it.id, 0) if outlet else None, False, fingerprint=fps.get(str(it.id))))
     return out
 
 
 def set_image(db: Session, business_id, item_id, segment, data: bytes, actor: K.Actor):
+    """RELEASE 5.5: ONE picture per product. `segment` is still accepted (5.0 phones send it) and ignored. Returns the new picture's public address as well, so the screen can show it at once."""
     _only_owner(actor)
-    seg = (segment or "DEFAULT").upper()
-    if seg not in ("DEFAULT", "SCHOOL", "UNIVERSITY"):
-        raise K.CanteenError("BAD_SEGMENT", "Segment must be DEFAULT, SCHOOL or UNIVERSITY.", 422)
-    if not db.query(M.CanteenItem.id).filter_by(id=item_id, business_id=business_id).first():
-        raise K.CanteenError("NOT_FOUND", "Item not found.", 404)
-    try:
-        r = IMG.process(data)
-    except IMG.ImageRefused as e:
-        raise K.CanteenError(e.code, e.message, 422)
-    row = db.query(M.CanteenItemImage).filter_by(item_id=item_id, segment=seg).first() or M.CanteenItemImage(business_id=business_id, item_id=item_id, segment=seg)
-    row.img_512, row.img_256, row.img_96, row.width, row.height, row.white_pct, row.uploaded_by = r["img_512"], r["img_256"], r["img_96"], r["width"], r["height"], r["white_pct"], actor.name
-    db.add(row)
-    K.audit(db, business_id, actor, "IMAGE_SET", "canteen_item", item_id, {"segment": seg, "w": r["width"], "h": r["height"], "white_pct": r["white_pct"]})
-    db.commit()
-    return {"ok": True, "width": r["width"], "height": r["height"], "white_pct": r["white_pct"], "warning": r["warning"]}
+    return CAT.set_business_item_picture(db, business_id, item_id, data, actor)
 
 
 def remove_image(db: Session, business_id, item_id, segment, actor: K.Actor):
     _only_owner(actor)
-    n = db.query(M.CanteenItemImage).filter_by(item_id=item_id, business_id=business_id, segment=(segment or "DEFAULT").upper()).delete()
-    K.audit(db, business_id, actor, "IMAGE_REMOVE", "canteen_item", item_id, {"segment": segment})
-    db.commit()
-    return {"removed": n}
+    return CAT.remove_business_item_picture(db, business_id, item_id, actor)
 
 
 def image_bytes(db: Session, business_id, item_id, size, level):
-    """The picture for an item at an outlet level: the level's own picture first, else the DEFAULT one, else the other level's (only if nothing else); None = the app shows the category placeholder."""
+    """The picture of an item for the 5.0 address /canteen/images/{item}/{size}.webp (kept so phones still on 5.0 keep working): the catalogue's one 320 px picture at any size,
+    else the item's 5.0 picture (level's own first, then DEFAULT)."""
+    if not db.query(M.CanteenItem.id).filter_by(id=item_id, business_id=business_id).first():
+        return None
+    fp = CAT.fingerprint_for_item(db, item_id)
+    if fp:
+        return CAT.picture_bytes(db, fp)
     col = {512: "img_512", 256: "img_256", 96: "img_96"}.get(int(size))
     if not col:
         return None
@@ -258,6 +262,8 @@ def load_starter(db: Session, business_id, actor: K.Actor) -> dict:
                 made += 1
     K.audit(db, business_id, actor, "STARTER_CATALOGUE", "canteen_item", None, {"created": made})
     db.commit()
+    CAT.seed_starter(db)                          # RELEASE 5.5: the 27 products are catalogue products too; link this school's copies so one picture serves every school
+    CAT.link_all_by_name(db)
     return {"created": made, "total_in_list": sum(len(s[3]) for s in STARTER)}
 
 
@@ -275,11 +281,12 @@ def grid(db: Session, business_id, outlet: M.CanteenOutlet, today) -> dict:
     pinned = [i["id"] for i in sellable if str(outlet.id) in (i["pinned_outlets"] or [])]
     top = R.build_grid(sellable, sold, pinned, 11)
     tiles = [dict(kind="item", item_id=i["id"], name=i["name"], price=i["price"], qty=i["qty"], has_image=i["has_image"], category_id=i["category_id"], pinned=i["id"] in pinned,
-                  image_url=f"/canteen/images/{i['id']}/256.webp?outlet_id={outlet.id}" if i["has_image"] else None) for i in top]
+                  image_url=i["picture_url"], picture_url=i["picture_url"], picture_version=i["picture_version"], reorder_level=i["reorder_level"], stock_state=i.get("stock_state"),
+                  family=i["family"], expiry_date=i["expiry_date"]) for i in top]
     return {"tiles": tiles + [{"kind": "more"}], "outlet_id": str(outlet.id), "level": outlet.level}
 
 
-def search(db: Session, business_id, outlet, today, q=None, category_id=None, page=1, page_size=11, image_base="/canteen/images") -> dict:
+def search(db: Session, business_id, outlet, today, q=None, category_id=None, page=1, page_size=11, image_base=None) -> dict:
     items = [i for i in list_items(db, business_id, outlet) if i["active"] and i.get("price") is not None]
     if category_id:
         items = [i for i in items if i["category_id"] == str(category_id)]
@@ -288,7 +295,8 @@ def search(db: Session, business_id, outlet, today, q=None, category_id=None, pa
         items = [i for i in items if all(t in i["name"].lower() or t in (i["family"] or "").lower() for t in terms)]
     page_rows, page, pages = R.page_of(items, page, page_size)
     for i in page_rows:
-        i["image_url"] = f"{image_base}/{i['id']}/256.webp?outlet_id={outlet.id}" if i["has_image"] else None
+        # staff: the public fingerprinted picture address. Student/Parent API (image_base given): their own signed-in picture route, as in 5.0 (picture_url is also there for apps that prefer it).
+        i["image_url"] = (f"{image_base}/{i['id']}/256.webp?outlet_id={outlet.id}" if i["has_image"] else None) if image_base else i["picture_url"]
         i["expired"] = R.is_expired(date.fromisoformat(i["expiry_date"]) if i["expiry_date"] else None, today)
     return {"items": page_rows, "page": page, "pages": pages, "total": len(items), "categories": list_simple(db, business_id, "categories")}
 

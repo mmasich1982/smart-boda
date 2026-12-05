@@ -81,3 +81,19 @@ const place = (url, params) => get(url, { ...params, limit: 500 }).then((d) => (
 export const listCounties = () => place('/location-data/counties');
 export const listSubCounties = (county_id) => place('/location-data/sub-counties', { county_id });
 export const listWards = (sub_county_id) => place('/location-data/wards', { sub_county_id });
+
+
+// ---- RELEASE 5.5 School Canteen / Tuck Shop (the same /admin/canteen and /admin/catalogue routes the console calls)
+const cb = (b) => `/admin/canteen/${encodeURIComponent(b)}`;
+export const listCanteenBusinesses = () => get('/admin/canteen/businesses');
+export const canteenItems = (b) => get(`${cb(b)}/items`);
+export const canteenItem = (b, id) => get(`${cb(b)}/items/${id}`);
+export const canteenList = (b, what) => get(`${cb(b)}/${what}`);                  // units | categories | suppliers | outlets
+export const canteenStockLevels = (b, outletId) => get(`${cb(b)}/stock/levels`, { outlet_id: outletId });
+export const canteenStudents = (b, q) => get(`${cb(b)}/students`, { q: q || undefined, limit: 100 });
+export const canteenLoadStarter = (b) => post(`${cb(b)}/starter-catalogue`, {});
+export const uploadCanteenItemPicture = (b, id, dataBase64) => post(`${cb(b)}/items/${id}/image`, { segment: 'DEFAULT', data_base64: dataBase64 });
+export const removeCanteenItemPicture = (b, id) => del(`${cb(b)}/items/${id}/image`);
+export const listCatalogue = (params) => get('/admin/catalogue/items', params);
+export const uploadCataloguePicture = (id, dataBase64) => post(`/admin/catalogue/items/${id}/picture`, { data_base64: dataBase64 });
+export const removeCataloguePicture = (id) => del(`/admin/catalogue/items/${id}/picture`);

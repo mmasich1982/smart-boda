@@ -31,7 +31,7 @@ const SECTIONS = [
   {
     // Smart Bizna Release 5.0: school canteen / tuck shop set-up (catalogue, prices, students, wallets, settings).
     label: '🍎 School Canteen',
-    items: [{ to: '/canteen', label: 'School Canteen / Tuck Shop' }],
+    items: [{ to: '/canteen', label: 'School Canteen / Tuck Shop' }, { to: '/canteen/catalogue', label: 'Catalogue Pictures' }],       // Release 5.5: the shared catalogue and its pictures (also tiles in the Admin app)
   },
   {
     label: '👥 Manage Groups',
@@ -79,7 +79,7 @@ export default function Sidebar() {
           <div key={section.label} style={{ marginBottom: 18 }}>
             <div className="sidebar-title" style={{ fontWeight: 700, marginBottom: 6 }}>{section.label}</div>
             {section.items.map((item) => (
-              <NavLink key={item.to} to={item.to}
+              <NavLink key={item.to} to={item.to} end={item.to === '/canteen'}
                 style={({ isActive }) => ({
                   display: 'block', padding: '6px 10px', borderRadius: 6, textDecoration: 'none',
                   color: isActive ? '#fff' : 'var(--ink-soft)',

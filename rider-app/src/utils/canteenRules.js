@@ -1,4 +1,5 @@
 // rider-app/src/utils/canteenRules.js
+// SMART BIZNA RELEASE 5.5: stockState() (the same rule as the server's canteen_rules.stock_state), stockNote() for the item card, and tiles that carry picture_url / reorder_level / expiry_date.
 // SMART BIZNA RELEASE 5.0 (School Canteen): pure rules for the phone (no React Native, no storage), so they can be tested without a phone.
 //   * which Canteen Home tiles a person sees (from the saved profile and bootstrap.perm)
 //   * the route guard for the canteen screens (Items and Suppliers are Owner only, never for a Sales/Service Person)
@@ -69,7 +70,7 @@ export function cartAdd(lines, item, by = 1) {
   const list = (lines || []).slice();
   const i = list.findIndex((l) => l.item_id === item.item_id);
   const stock = item.qty == null ? Infinity : Number(item.qty);
-  if (i < 0) { if (stock >= by) list.push({ item_id: item.item_id, name: item.name, price: Number(item.price) || 0, qty: by, stock, image: item.image || null }); return list; }
+  if (i < 0) { if (stock >= by) list.push({ item_id: item.item_id, name: item.name, price: Number(item.price) || 0, qty: by, stock, image: item.image || null, picture_url: item.picture_url || null }); return list; }
   const next = list[i].qty + by;
   if (next <= 0) { list.splice(i, 1); return list; }
   if (next <= (list[i].stock == null ? Infinity : list[i].stock)) list[i] = { ...list[i], qty: next };
@@ -85,7 +86,8 @@ export const toSaleLines = (lines) => (lines || []).map((l) => ({ item_id: l.ite
 // ---------------------------------------------------------------------------------------------------------------- offline grid and search
 const byName = (a, b) => String(a.name || '').localeCompare(String(b.name || ''));
 const sellable = (it) => it && it.active !== false && it.price != null;
-const toTile = (it, rank) => ({ kind: 'item', item_id: it.id, name: it.name, price: it.price, qty: it.qty, image: it.image || null, pinned: !!it.pinned, rank, category_id: it.category_id });
+const toTile = (it, rank) => ({ kind: 'item', item_id: it.id, name: it.name, price: it.price, qty: it.qty, image: it.image || null, picture_url: it.picture_url || it.image_url || null, picture_version: it.picture_version || null,
+  reorder_level: it.reorder_level != null ? it.reorder_level : 0, stock_state: it.stock_state || null, expiry_date: it.expiry_date || null, family: it.family || null, pinned: !!it.pinned, rank, category_id: it.category_id });
 
 /** The 12-picture grid built from the saved bootstrap (used offline; online the server's /canteen/grid, which also ranks by 30-day best sellers, is used). */
 export function localGrid(boot) {
@@ -174,4 +176,34 @@ export function asList(r) {
   if (Array.isArray(r)) return r;
   if (r && typeof r === 'object') { for (const k of ['items', 'students', 'rows', 'results', 'data']) if (Array.isArray(r[k])) return r[k]; }
   return [];
+}
+
+// ---------------------------------------------------------------------------------------------------------------- RELEASE 5.5: the item card's stock notice
+/** OUT | CRITICAL | LOW | NEAR | OK | UNKNOWN. Same rule as the server (canteen_rules.stock_state): at or below the reorder level is LOW, CRITICAL when also half of it or 2 or fewer, NEAR within a quarter (or one unit) above it. */
+export function stockState(qty, reorderLevel) {
+  if (qty === null || qty === undefined || qty === '' || Number.isNaN(Number(qty))) return 'UNKNOWN';
+  const q = Number(qty), l = Number(reorderLevel) || 0;
+  if (q <= 0) return 'OUT';
+  if (l <= 0) return 'OK';
+  if (q <= l) return (q <= l / 2 || q <= 2) ? 'CRITICAL' : 'LOW';
+  if (q <= Math.max(l * 1.25, l + 1)) return 'NEAR';
+  return 'OK';
+}
+
+const EXPIRY_SOON_DAYS = 14;
+/** { state, qty, expired, expiringSoon, tone, noteKey, hintKey } for one tile. `today` is 'YYYY-MM-DD' (given for tests; defaults to the phone's date). The tile's own stock_state is used when the phone has no quantity rule data. */
+export function stockNote(tile, today) {
+  const day = today || new Date(Date.now() + 3 * 3600 * 1000).toISOString().slice(0, 10);
+  const hasQty = tile && tile.qty !== null && tile.qty !== undefined;
+  const state = hasQty ? stockState(tile.qty, tile.reorder_level) : (tile && tile.stock_state) || 'UNKNOWN';
+  const exp = tile && tile.expiry_date ? String(tile.expiry_date).slice(0, 10) : null;
+  const expired = !!exp && day > exp;
+  const soonLimit = new Date(Date.parse(`${day}T00:00:00Z`) + EXPIRY_SOON_DAYS * 86400000).toISOString().slice(0, 10);
+  const expiringSoon = !!exp && !expired && exp <= soonLimit;
+  const table = {
+    OUT: ['red', 'card.out', null], CRITICAL: ['red', 'card.critical', 'card.critical_hint'], LOW: ['amber', 'card.low', 'card.low_hint'], NEAR: ['yellow', 'card.near', 'card.near_hint'],
+    OK: [null, null, null], UNKNOWN: [null, 'card.unknown', null],
+  };
+  const [tone, noteKey, hintKey] = table[state] || table.UNKNOWN;
+  return { state, qty: hasQty ? Number(tile.qty) : null, expired, expiringSoon, tone, noteKey, hintKey };
 }

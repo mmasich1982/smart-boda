@@ -1,10 +1,19 @@
 // rider-app/src/i18n/canteenStrings.js
+// SMART BIZNA RELEASE 5.5 adds the sales-card stock notices (stock.*), the one-picture wording (item.img_*) and the Admin app canteen words (ac.*), in English and Kiswahili (first draft).
 // SMART BIZNA RELEASE 5.0 (School Canteen / Tuck Shop): every word the canteen screens show, in English (en) and Kiswahili (sw).
 // The Kiswahili is a FIRST DRAFT written for review by a native speaker before release.
 // t(key) uses the language the person chose in the app: useCanteenText.js tells this file the current language (setCanteenLanguage); English is the default.
 // tr(lang, key) is the same lookup with an explicit language. A missing Kiswahili key falls back to English; a missing key everywhere returns the key itself.
 
 export const en = {
+  'card.left': '{n} left', 'card.out': 'Out of stock', 'card.near': 'Running down', 'card.low': 'Low: reorder soon', 'card.critical': 'Very low!', 'card.expired': 'Expired', 'card.expiring': 'Expires soon',
+  'card.near_hint': 'Getting close to the reorder level.', 'card.low_hint': 'At or below the reorder level. Tell the Owner.', 'card.critical_hint': 'Almost finished. Tell the Owner now.', 'card.unknown': 'Stock not known',
+  'item.img_rule1': 'Use a clear photo on a plain white background, at least 600 px wide. One picture is used everywhere this product is sold.', 'item.img_managed': 'This product\'s picture is kept by Smart Bizna. Ask the Administrator to change it.',
+  'item.img_none': 'No picture yet.',
+  'ac.menu': 'School Canteen', 'ac.sub': 'School Canteen / Tuck Shop', 'ac.pick': 'Choose a school canteen', 'ac.none': 'No school canteen businesses yet. Register one with the business type School Canteen.',
+  'ac.items': 'Items and pictures', 'ac.catalogue': 'Catalogue pictures', 'ac.categories': 'Categories', 'ac.units': 'Units', 'ac.suppliers': 'Suppliers', 'ac.stock': 'Stock (reported)',
+  'ac.students': 'Students', 'ac.outlets': 'Outlets', 'ac.pic_ok': 'Picture saved.', 'ac.pic_removed': 'Picture removed.', 'ac.choose_pic': 'Choose a picture', 'ac.remove_pic': 'Remove picture',
+  'ac.starter': 'Load starter catalogue', 'ac.console_only': 'To change these, use the Administrator console. They are shown here for reference.',
   // ---- common
   'common.activate': 'Switch on', 'common.active': 'Active', 'common.add': 'Add', 'common.all': 'All', 'common.back': 'Back', 'common.cancel': 'Cancel',
   'common.deactivate': 'Switch off', 'common.empty': 'Nothing here yet.', 'common.home': 'Home', 'common.inactive': 'Off', 'common.loading': 'Loading...',
@@ -222,6 +231,14 @@ export const en = {
 };
 
 export const sw = {
+  'card.left': 'Zimebaki {n}', 'card.out': 'Imeisha', 'card.near': 'Inapungua', 'card.low': 'Chache: agiza hivi karibuni', 'card.critical': 'Chache sana!', 'card.expired': 'Imeisha muda', 'card.expiring': 'Inakaribia kuisha muda',
+  'card.near_hint': 'Inakaribia kiwango cha kuagiza.', 'card.low_hint': 'Iko kwenye kiwango cha kuagiza au chini yake. Mwambie Mmiliki.', 'card.critical_hint': 'Karibu iishe. Mwambie Mmiliki sasa.', 'card.unknown': 'Hisa haijulikani',
+  'item.img_rule1': 'Tumia picha wazi yenye mandharinyuma meupe tupu, angalau pikseli 600 kwa upana. Picha moja hutumika kila mahali bidhaa hii inapouzwa.', 'item.img_managed': 'Picha ya bidhaa hii inatunzwa na Smart Bizna. Mwombe Msimamizi aibadilishe.',
+  'item.img_none': 'Bado hakuna picha.',
+  'ac.menu': 'Kantini ya Shule', 'ac.sub': 'Kantini ya Shule / Duka Dogo', 'ac.pick': 'Chagua kantini ya shule', 'ac.none': 'Bado hakuna kantini ya shule. Sajili moja kwa aina ya biashara Kantini ya Shule.',
+  'ac.items': 'Bidhaa na picha', 'ac.catalogue': 'Picha za katalogi', 'ac.categories': 'Makundi', 'ac.units': 'Vipimo', 'ac.suppliers': 'Wasambazaji', 'ac.stock': 'Hisa (iliyoripotiwa)',
+  'ac.students': 'Wanafunzi', 'ac.outlets': 'Vituo vya kuuzia', 'ac.pic_ok': 'Picha imehifadhiwa.', 'ac.pic_removed': 'Picha imeondolewa.', 'ac.choose_pic': 'Chagua picha', 'ac.remove_pic': 'Ondoa picha',
+  'ac.starter': 'Pakia katalogi ya kuanzia', 'ac.console_only': 'Ili kubadilisha haya, tumia kiweko cha Msimamizi. Yanaonyeshwa hapa kwa marejeo.',
   'common.activate': 'Washa', 'common.active': 'Inatumika', 'common.add': 'Ongeza', 'common.all': 'Yote', 'common.back': 'Rudi', 'common.cancel': 'Ghairi',
   'common.deactivate': 'Zima', 'common.empty': 'Hakuna kitu hapa bado.', 'common.home': 'Mwanzo', 'common.inactive': 'Imezimwa', 'common.loading': 'Inapakia...',
   'common.more': 'Zaidi', 'common.name': 'Jina', 'common.next': 'Mbele', 'common.no': 'Hapana', 'common.none': 'Hakuna', 'common.note': 'Maelezo', 'common.optional': 'si lazima',

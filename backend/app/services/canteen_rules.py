@@ -145,6 +145,24 @@ def needs_reorder(qty_now, reorder_level) -> bool:
     return Decimal(str(reorder_level or 0)) > 0 and Decimal(str(qty_now)) <= Decimal(str(reorder_level))
 
 
+def stock_state(qty_now, reorder_level) -> str:
+    """RELEASE 5.5, the friendly notice on a sales-screen item card (the phone has the same rule in utils/canteenRules.js stockState):
+    UNKNOWN (no quantity known) | OUT (none left) | CRITICAL (at or below the reorder level AND half of it or 2 or fewer) | LOW (at or below the reorder level) |
+    NEAR (within a quarter, or one unit, above the reorder level: running down) | OK. An item with no reorder level is only ever OUT or OK."""
+    if qty_now is None:
+        return "UNKNOWN"
+    q, lvl = Decimal(str(qty_now)), Decimal(str(reorder_level or 0))
+    if q <= 0:
+        return "OUT"
+    if lvl <= 0:
+        return "OK"
+    if q <= lvl:
+        return "CRITICAL" if (q <= lvl / 2 or q <= 2) else "LOW"
+    if q <= max(lvl * Decimal("1.25"), lvl + 1):
+        return "NEAR"
+    return "OK"
+
+
 def suggest_order_qty(qty_now, reorder_level, reorder_qty):
     """The item's reorder quantity (as the scope says), at least enough to get back above the level."""
     rq = Decimal(str(reorder_qty or 0))
