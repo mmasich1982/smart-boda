@@ -1,0 +1,230 @@
+# backend/app/routers/business_stock.py
+# SMART BIZNA RELEASE 5.5 build 2 step 3: stock copies passed between the phones of ONE business. The server relays and stores; it does no stock arithmetic.
+#   GET  /business/stock              items, the quantities copy, change lines not yet folded in, daily records
+#   POST /business/stock/push         a phone sends its item changes and change lines (each with a unique id: resending never counts twice)
+#   PUT  /business/stock/quantities   the Owner's phone sends the folded quantities and daily records; those lines are then dropped
+#   GET  /admin/businesses/{id}/stock the Administrator's read-only view
+# Buying prices are never sent to a person without a stock permission.
+from datetime import datetime, date, timedelta, timezone
+from typing import List, Optional, Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.auth import require_admin, get_current_rider
+from app.database import get_db
+from app.models.business import (Business, BusinessStockItem, BusinessStockQuantity, BusinessStockLine, BusinessStockDay, BusinessUserPermission)
+from app.routers.business_ops import Ctx, get_ctx, business_header
+from app.services import team_permissions as TP
+
+router = APIRouter(prefix="/business/stock", tags=["business-stock"])
+admin_router = APIRouter(prefix="/admin/businesses", tags=["admin-businesses"], dependencies=[Depends(require_admin)])
+
+ID = Field(min_length=4, max_length=64)
+QTY = Field(default=None, ge=-10**12, le=10**12)
+# what a person needs to send each kind of line. OWNER = the Owner only
+NEEDS = {"ITEM_ADDED": ("items_prices",), "ITEM_CHANGED": ("items_prices",), "OPENING": ("receive_stock",), "RECEIVE": ("receive_stock",),
+         "PURCHASE": ("receive_stock",), "SALE": ("sell",), "VOID": ("sell", "receive_stock"), "WRITEOFF": ("writeoff",),
+         "COUNT_REQUEST": ("count_stock",), "COUNT": (), "COUNT_REJECTED": ()}
+DAYS_KEPT, IDS_KEPT, DAYS_SENT = 366, 180, 92
+
+
+class ItemIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str = ID
+    name: str = Field(min_length=2, max_length=60)
+    category: str = Field(default="Other", max_length=40)
+    kind: Literal["GOODS", "BY_MEASURE", "SERVICE"]
+    price: float = Field(gt=0, le=100_000_000)
+    reorder: Optional[float] = Field(default=None, ge=0, le=1_000_000)
+    active: bool = True
+    updated_at: datetime
+
+
+class LineIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str = ID
+    type: Literal["ITEM_ADDED", "ITEM_CHANGED", "OPENING", "RECEIVE", "PURCHASE", "SALE", "VOID", "WRITEOFF", "COUNT_REQUEST", "COUNT", "COUNT_REJECTED"]
+    item_id: str = ID
+    at: datetime
+    of_at: Optional[datetime] = None
+    qty_m: Optional[int] = QTY
+    counted_m: Optional[int] = Field(default=None, ge=0, le=10**12)
+    cost: Optional[float] = Field(default=None, ge=0, le=100_000_000)
+    expiry: Optional[date] = None
+    reason: Optional[str] = Field(default=None, max_length=40)
+    ref: Optional[str] = Field(default=None, max_length=64)
+    request_id: Optional[str] = Field(default=None, max_length=64)
+    before: Optional[dict] = None
+    after: Optional[dict] = None
+
+
+class PushIn(BaseModel):
+    items: List[ItemIn] = Field(default_factory=list, max_length=500)
+    lines: List[LineIn] = Field(default_factory=list, max_length=500)
+
+
+class QuantitiesIn(BaseModel):
+    version: int = Field(ge=0)                                  # the version this was worked out from
+    data: dict
+    folded: List[str] = Field(default_factory=list, max_length=5000)
+    days: dict = Field(default_factory=dict)                    # {"YYYY-MM-DD": {...}}
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+def _aware(t):
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def _stock_business(c: Ctx):
+    if c.biz.business_type_code == "school_canteen":
+        raise HTTPException(409, {"code": "NOT_FOR_CANTEEN", "message": "A school canteen keeps its stock on the canteen screens."})
+
+
+def _perms(db, c: Ctx):
+    perms = TP.load(db, c.bu, c.biz.business_type_code)
+    return perms, TP.sees_costs(perms, c.is_owner)
+
+
+def _may(db, c: Ctx, perms, needed, when) -> bool:
+    """Held now, or the line was made before this person's permissions were last changed (unsent work is kept)."""
+    if c.is_owner or any(perms.get(p) for p in needed):
+        return True
+    if not needed:
+        return False
+    row = db.query(BusinessUserPermission).filter_by(business_user_id=c.bu.id).first()
+    return bool(row and row.changed_at and _aware(when) < _aware(row.changed_at))
+
+
+def _without_cost(d: dict) -> dict:
+    return {k: v for k, v in d.items() if k not in ("cost", "avg_cost")}
+
+
+def stock_ctx(rider=Depends(get_current_rider), bid: Optional[str] = Depends(business_header), db: Session = Depends(get_db)) -> Ctx:
+    return get_ctx(db, rider, bid)                 # the caller's membership of the ONE business named on the request; a switched-off person is refused
+
+
+@router.get("")
+def get_stock(c: Ctx = Depends(stock_ctx), db: Session = Depends(get_db)):
+    _stock_business(c)
+    perms, costs = _perms(db, c)
+    bid = c.biz.id
+    q = db.query(BusinessStockQuantity).filter_by(business_id=bid).with_for_update(read=True).first()     # the copy and the lines are read as one
+    lines = [r.data for r in db.query(BusinessStockLine).filter_by(business_id=bid, folded=False).order_by(BusinessStockLine.received_at, BusinessStockLine.line_id)]
+    qdata = dict(q.data) if q else {}
+    if not costs:
+        lines = [_without_cost(x) for x in lines]
+        qdata = {k: _without_cost(v) if isinstance(v, dict) else v for k, v in qdata.items()}
+    days = {}
+    if c.is_owner or perms.get("view_reports"):
+        since = date.today() - timedelta(days=DAYS_SENT)
+        days = {d.day.isoformat(): d.data for d in db.query(BusinessStockDay).filter(BusinessStockDay.business_id == bid, BusinessStockDay.day >= since)}
+    return {"business_id": str(bid), "server_time": _now().isoformat(),
+            "items": [r.data for r in db.query(BusinessStockItem).filter_by(business_id=bid)],
+            "quantities": {"version": q.version if q else 0, "as_of": q.as_of.isoformat() if q else None, "data": qdata},
+            "lines": lines, "days": days}
+
+
+@router.post("/push")
+def push_stock(body: PushIn, c: Ctx = Depends(stock_ctx), db: Session = Depends(get_db)):
+    _stock_business(c)
+    perms, _costs = _perms(db, c)
+    bid, who = c.biz.id, {"id": str(c.bu.id), "name": (c.bu.full_name or "")[:80], "role": c.bu.role}
+    out = {"items": [], "lines": [], "rejected": []}
+    for it in body.items:
+        if not _may(db, c, perms, ("items_prices",), it.updated_at):
+            out["rejected"].append({"id": it.id, "reason": "NOT_ALLOWED"})
+            continue
+        row = db.query(BusinessStockItem).filter_by(business_id=bid, item_id=it.id).with_for_update().first()
+        if row is None:
+            db.add(BusinessStockItem(business_id=bid, item_id=it.id, data=it.model_dump(mode="json"), saved_at=_aware(it.updated_at), updated_by=who["name"]))
+        elif _aware(it.updated_at) >= _aware(row.saved_at):                  # the latest save wins
+            row.data, row.saved_at, row.updated_by = it.model_dump(mode="json"), _aware(it.updated_at), who["name"]
+        out["items"].append(it.id)
+    have = {r[0] for r in db.query(BusinessStockLine.line_id).filter(BusinessStockLine.business_id == bid, BusinessStockLine.line_id.in_([x.id for x in body.lines]))}
+    received = _now()
+    for n, ln in enumerate(body.lines):
+        if ln.id in have:                                                   # sent before: counted once
+            out["lines"].append(ln.id)
+            continue
+        if not _may(db, c, perms, NEEDS[ln.type], ln.at):
+            out["rejected"].append({"id": ln.id, "reason": "NOT_ALLOWED"})
+            continue
+        data = ln.model_dump(mode="json", exclude_none=True, exclude={"before", "after"})
+        data.update({k: v for k, v in (("before", ln.before), ("after", ln.after)) if v is not None})      # kept whole: "expiry cleared" is a null inside them
+        data["by"] = who                                                    # who did it is what the server knows, not what the phone says
+        db.add(BusinessStockLine(business_id=bid, line_id=ln.id, data=data, folded=False, received_at=received + timedelta(microseconds=n)))
+        have.add(ln.id)
+        out["lines"].append(ln.id)
+    try:
+        db.commit()
+    except IntegrityError:                                                  # the same send arriving twice at once: the phone simply sends again
+        db.rollback()
+        raise HTTPException(409, {"code": "TRY_AGAIN", "message": "Please try again."})
+    return out
+
+
+@router.put("/quantities")
+def put_quantities(body: QuantitiesIn, c: Ctx = Depends(stock_ctx), db: Session = Depends(get_db)):
+    _stock_business(c)
+    if not c.is_owner:
+        raise HTTPException(403, {"code": "OWNER_ONLY", "message": "Only the Business Owner's phone can do this."})
+    bid = c.biz.id
+    conflict = HTTPException(409, {"code": "STALE", "message": "A newer copy is already there."})
+    q = db.query(BusinessStockQuantity).filter_by(business_id=bid).with_for_update().first()
+    if (q.version if q else 0) != body.version:
+        raise conflict
+    if q is None:
+        q = BusinessStockQuantity(business_id=bid, version=0, data={}, as_of=_now())
+        db.add(q)
+    q.version, q.data, q.as_of = body.version + 1, body.data, _now()
+    if body.folded:
+        db.query(BusinessStockLine).filter(BusinessStockLine.business_id == bid, BusinessStockLine.line_id.in_(body.folded)) \
+          .update({"folded": True, "data": None}, synchronize_session=False)
+    for key, data in body.days.items():
+        try:
+            day = date.fromisoformat(key)
+        except ValueError:
+            raise HTTPException(422, {"code": "BAD_DAY", "message": "A day is not a date."})
+        row = db.query(BusinessStockDay).filter_by(business_id=bid, day=day).first()
+        if row is None:
+            db.add(BusinessStockDay(business_id=bid, day=day, data=data))
+        else:
+            row.data = data
+    db.query(BusinessStockDay).filter(BusinessStockDay.business_id == bid, BusinessStockDay.day < date.today() - timedelta(days=DAYS_KEPT)).delete(synchronize_session=False)
+    db.query(BusinessStockLine).filter(BusinessStockLine.business_id == bid, BusinessStockLine.folded.is_(True),
+                                       BusinessStockLine.received_at < _now() - timedelta(days=IDS_KEPT)).delete(synchronize_session=False)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise conflict
+    return {"version": q.version}
+
+
+@admin_router.get("/{business_id}/stock")
+def admin_stock(business_id: str, db: Session = Depends(get_db)):
+    """Read only. Quantities are as the Owner's phone last sent them; nothing is worked out here."""
+    import uuid
+    try:
+        bid = uuid.UUID(business_id)
+    except ValueError:
+        raise HTTPException(404, "Business not found")
+    if not db.query(Business.id).filter(Business.id == bid).first():
+        raise HTTPException(404, "Business not found")
+    q = db.query(BusinessStockQuantity).filter_by(business_id=bid).first()
+    have = q.data if q else {}
+    items = []
+    for r in db.query(BusinessStockItem).filter_by(business_id=bid):
+        d, n = r.data, have.get(r.item_id) or {}
+        if d.get("active", True):
+            items.append({"id": r.item_id, "name": d.get("name"), "category": d.get("category"), "kind": d.get("kind"), "price": d.get("price"),
+                          "reorder": d.get("reorder"), "quantity": None if d.get("kind") == "SERVICE" or not n else n.get("qty_m", 0) / 1000,
+                          "avg_cost": n.get("avg_cost"), "expiry": n.get("expiry")})
+    waiting = db.query(BusinessStockLine).filter_by(business_id=bid, folded=False).count()
+    return {"as_of": q.as_of.isoformat() if q else None, "waiting": waiting, "items": sorted(items, key=lambda x: (x["name"] or "").lower())}

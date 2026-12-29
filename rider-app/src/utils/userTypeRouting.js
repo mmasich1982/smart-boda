@@ -5,7 +5,7 @@
 //   * the route guard: an Owner-only, Purchases or Expenses screen can never be opened by tile, link or saved route without permission
 // The server enforces the same rules with 403 (backend/app/routers/business_ops.py); this is the phone's half.
 // ADMIN APP: 'admin' is chosen only when the saved status says user_type === 'admin' (set by Setup My Profile / the admin sign-in). Nothing else changes.
-import { mayOpenItems } from './saleModes';
+import { mayOpenItems, stockTiles } from './saleModes';
 export const homeKindFor = (status) => (status && status.user_type === 'admin' ? 'admin' : status && status.user_type === 'chama' ? 'chama' : status && (status.user_type === 'business' || (!status.user_type && status.business_id)) ? 'business' : 'rider');      // SMART BIZNA FIX: a status that lost user_type but still names a business is a business user
 
 export const OWNER_ROUTES = ['DailyTradeSummary', 'YesterdayNetProfit', 'BusinessFinancialPerformance', 'BusinessFinancialHistory', 'BusinessTransactions', 'StatementSetup', 'StatementPreview',
@@ -13,6 +13,7 @@ export const OWNER_ROUTES = ['DailyTradeSummary', 'YesterdayNetProfit', 'Busines
 export const PURCHASE_ROUTES = ['BusinessPurchases', 'RecordPurchase', 'PurchaseHistory', 'SupplierLipaDetails', 'SupplierLipaReport', 'RecordSupplierPayment', 'SupplierLipaAgeing'];
 export const EXPENSE_ROUTES = ['BusinessExpenses', 'RecordExpense', 'ExpenseHistory'];
 export const ITEM_ROUTES = ['BusinessItems', 'ItemForm', 'StarterItems'];                      // RELEASE 5.5 build 2: Items & Stock
+export const STOCK_TILE_ROUTES = { SuggestedOrder: ['reorder'], ShiftClose: ['shift'], StockReports: ['stockReports'] };
 export const MULTI_BUSINESS_ROUTES = ['BusinessSwitcher', 'AllBusinesses'];       // MULTIPLE BUSINESSES: Owners only (staff belong to one business)
 
 const isOwner = (p) => !!p && p.role === 'OWNER';
@@ -27,6 +28,7 @@ export function businessHomeTiles(profile) {
     supplierLipa: on && (owner || !!profile.can_see_purchases),                // the Lipa Later Suppliers Report tile follows the Purchases permission
     expenses: on && (owner || !!profile.can_see_expenses),
     items: on && mayOpenItems(profile),
+    ...Object.fromEntries(Object.entries(stockTiles(profile)).map(([k, v]) => [k, on && v])),
     performance: on && owner, dailySummary: on && owner, financialHistory: on && owner, yesterdayCard: on && owner,
     locked: !!profile && profile.active === false,
   };
@@ -41,5 +43,6 @@ export function guardBusinessRoute(routeName, profile) {
   if (PURCHASE_ROUTES.includes(routeName) && !t.purchases) return 'BusinessHome';
   if (EXPENSE_ROUTES.includes(routeName) && !t.expenses) return 'BusinessHome';
   if (ITEM_ROUTES.includes(routeName) && !t.items) return 'BusinessHome';
+  if (STOCK_TILE_ROUTES[routeName] && !STOCK_TILE_ROUTES[routeName].some((k) => t[k])) return 'BusinessHome';
   return routeName;
 }

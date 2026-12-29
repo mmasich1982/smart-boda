@@ -19,8 +19,9 @@
 //   payment  {client_id, sale_client_id, amount, pay_type, notes, received_by, trading_at}   (Lipa Later: the business's own server tables, the rider's rules)
 //   supplierPayment {client_id, purchase_client_id, amount, pay_type, notes, received_by (= who paid the supplier), trading_at}
 import { KENYA_MSISDN, cleanMobile } from '../utils/setupProfileLogic';
-import { maySell, mayReceiveStock, mayDo, seesCosts } from '../utils/saleModes';
+import { maySell, mayReceiveStock, mayDo, seesCosts, hasItemList } from '../utils/saleModes';
 import * as S from './stockEngine';
+import * as SS from './stockSync';
 import * as R from './businessReportUtils';
 import * as D from './businessDaily';
 
@@ -54,7 +55,7 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
  *          identity:()=>Promise<{rider_id:string}>, businessId:string, pendingClientIds?:()=>Promise<Set<string>>}} deps   businessId is REQUIRED: there is no default business.
  *          pendingClientIds: the client ids of lines still waiting in the sync queue (a day's lines are deleted here only after they have been sent).
  */
-export function createBusinessStore({ kv, enqueue, now = () => Date.now(), identity, businessId, pendingClientIds = async () => new Set() }) {
+export function createBusinessStore({ kv, enqueue, now = () => Date.now(), identity, businessId, pendingClientIds = async () => new Set(), stockChanged = () => {} }) {
   if (typeof businessId !== 'string' || !businessId.trim()) rule('NO_BUSINESS', 'No business was chosen, so nothing was opened.');   // fail closed
   const BID = businessId.trim().toLowerCase();
   const K = (base) => scopedKey(base, BID);
@@ -136,8 +137,8 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
   }
 
   // ---------------------------------------------------------------------------------------------- stock (items, quantities, the blocking rule)
-  const getStock = async () => ({ ...S.emptyStock(), ...(await read(K(STOCK_KEY), S.emptyStock())) });
-  const saveStock = (st) => write(K(STOCK_KEY), st);
+  const getStock = async () => SS.withSync({ ...S.emptyStock(), ...(await read(K(STOCK_KEY), S.emptyStock())) });
+  const saveStock = async (st) => { await write(K(STOCK_KEY), st); if (st.outbox.length || st.dirty.length) stockChanged(); };
   // one stock change at a time, so two quick taps can never both sell the last item
   let turn = Promise.resolve();
   const oneAtATime = (fn) => { const run = turn.then(fn, fn); turn = run.then(() => {}, () => {}); return run; };
@@ -181,11 +182,74 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
   const updateItem = (id, changes) => stockChange('items_prices', (st, meta) => S.updateItem(st, id, changes, meta));
   const receiveStock = (id, input) => stockChange('receive_stock', (st, meta) => S.receive(st, id, { ...input, type: 'RECEIVE', ref: null }, meta));
   const writeOffStock = (id, input) => stockChange('writeoff', (st, meta) => S.writeOff(st, id, input, meta));
-  // counts: the Owner approves them. Until stock is synced between phones (step 3) a count made on another phone could not be approved, so only the Owner counts.
-  const countStock = (id, input) => stockChange('count_stock', (st, meta, p) => {
-    if (!isOwner(p)) rule('OWNER_ONLY', 'Stock counts by the team come with the next update, when the Owner can approve them. Please ask the Business Owner.');
-    return S.count(st, id, input, meta);
+  // counts: the Owner's own count applies at once; a team member's count waits for the Owner's approval
+  const countStock = (id, input) => stockChange('count_stock', (st, meta, p) => (isOwner(p) ? S.count(st, id, input, meta) : S.requestCount(st, id, input, meta)));
+  const decideCount = (requestId, approve) => stockChange('count_stock', (st, meta, p) => {
+    if (!isOwner(p)) rule('OWNER_ONLY', 'Only the Business Owner approves stock counts.');
+    return S.decideCount(st, requestId, approve, meta);
   });
+
+  /** What the screens need besides the items: how fresh the stock is, what is still to be sent, counts waiting, shortages. */
+  async function stockInfo() {
+    const p = await getProfile();
+    const st = await getStock();
+    return { as_of: st.as_of || null, unsent: st.outbox.length, refused: st.refused || 0,
+      pending: isOwner(p) ? SS.pendingCounts(st.moves).filter((m) => st.items[m.item_id]).map((m) => ({ ...m, name: st.items[m.item_id].name })) : [],
+      shortages: isOwner(p) ? Object.values(st.items).filter((i) => i.active && i.qty_m < 0).map((i) => ({ id: i.id, name: i.name, short: -i.qty_m / 1000 })) : [] };
+  }
+
+  /** Sold, received and written off per item since `from`, from the daily records and whatever is not in them yet. */
+  async function stockMovement(from) {
+    const p = await getProfile();
+    if (!p || !mayDo(p, 'view_reports')) return {};
+    const st = await getStock();
+    const unsent = new Set(st.outbox);
+    const seen = new Set((st.unfolded || []).map((l) => l.id));
+    return SS.movement(st.days, [...(st.unfolded || []), ...st.moves.filter((m) => unsent.has(m.id) && !seen.has(m.id))], from);
+  }
+
+  /** Send this phone's stock changes, fetch everyone else's, and (the Owner's phone) fold them into the server's copy. The network is never used while a sale waits. */
+  let syncing = null;
+  function syncStock(api) {
+    if (syncing) return syncing;
+    syncing = (async () => {
+      const p = await getProfile();
+      if (!p || p.active === false || !hasItemList(p)) return { skipped: true };
+      for (;;) {                                                                      // send, at most 500 at a time
+        const st = await oneAtATime(getStock);
+        const unsent = new Set(st.outbox);
+        // on a shared phone each person's changes are sent only while that person is signed in, so they are never credited to someone else
+        const lines = st.moves.filter((m) => unsent.has(m.id) && (!m.by || !m.by.user_id || m.by.user_id === p.business_user_id)).slice(0, 500);
+        const items = st.dirty.map((id) => st.items[id]).filter(Boolean).slice(0, 500);
+        if (!lines.length && !items.length) break;
+        const res = await api.push(businessId, { items: items.map(SS.itemForServer), lines });
+        const refused = new Set(res.rejected.map((r) => r.id));
+        const done = new Set([...res.lines, ...res.items, ...refused]);
+        await oneAtATime(async () => {
+          const now2 = await getStock();
+          now2.outbox = now2.outbox.filter((id) => !done.has(id));
+          now2.dirty = now2.dirty.filter((id) => !done.has(id) || (now2.items[id] && items.some((i) => i.id === id && i.updated_at !== now2.items[id].updated_at)));
+          now2.moves = now2.moves.filter((m) => !refused.has(m.id));
+          now2.refused = (now2.refused || 0) + refused.size;
+          await write(K(STOCK_KEY), now2);
+        });
+        if (![...lines, ...items].some((x) => done.has(x.id))) break;
+      }
+      let server = await api.get(businessId);
+      if (server.business_id && String(server.business_id).toLowerCase() !== String(businessId).toLowerCase()) rule('WRONG_BUSINESS', 'That stock belongs to another business.');
+      await oneAtATime(async () => write(K(STOCK_KEY), SS.rebuild(await getStock(), server)));
+      const folded = isOwner(p) ? SS.foldForServer(server) : null;
+      if (folded) {
+        try {
+          await api.putQuantities(businessId, folded);
+          server = await api.get(businessId);
+          await oneAtATime(async () => write(K(STOCK_KEY), SS.rebuild(await getStock(), server)));
+        } catch (e) { if (!(e && e.response && e.response.status === 409)) throw e; }      // another phone got there first: the next sync sorts it out
+      }
+      return { ok: true };
+    })().finally(() => { syncing = null; });
+    return syncing;
+  }
 
   // ---------------------------------------------------------------------------------------------- recording
   const cleanItems = (items) => (items || []).map((i) => ({ label: String(i.label || '').slice(0, 60), amount: Math.round(Number(i.amount) * 100) / 100 }));
@@ -727,5 +791,5 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
     reportInputs, report, myTotals, homeToday, lipaCustomers, recordLipaPayment, supplierLipaList, recordSupplierPayment, purchaseSpent, canChange, correctRecord, voidRecord, transactions, buildStatement, closeDays, historyView, periodTotals, transactionsView, summariesInRange,
     listStatements, saveStatement, listRequests, requestStatement, mergeBundle, applyRequests, runRetention, clearAll,
     listNotifications, unreadNotificationCount, markNotificationsRead,
-    listItems, itemHistory, addItem, updateItem, receiveStock, writeOffStock, countStock };
+    listItems, itemHistory, stockInfo, stockMovement, syncStock, decideCount, addItem, updateItem, receiveStock, writeOffStock, countStock };
 }

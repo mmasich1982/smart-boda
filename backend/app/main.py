@@ -372,6 +372,9 @@ app.include_router(admin_business_types.router)        # admin: /admin/business-
 app.include_router(business_types.router)              # public: GET /onboarding/business-types
 from app.routers import business_ops, business_lipa_later, admin_business_statements
 app.include_router(business_ops.router)               # Smart Bizna user app: /business/...
+from app.routers import business_stock
+app.include_router(business_stock.router)             # RELEASE 5.5 build 2 step 3: stock copies between a business's phones
+app.include_router(business_stock.admin_router)       # ... and the Administrator's read-only view
 app.include_router(business_lipa_later.router)        # Smart Bizna Lipa Later (business tables): /business/lipa-later/...
 from app.routers import admin_settings
 app.include_router(admin_settings.router)             # /admin/settings/statement-fees (configurable)

@@ -40,7 +40,13 @@ const dateOrNull = (v) => {
 };
 
 const itemOf = (stock, id) => stock.items[id] || fail('NO_ITEM', 'This item is not on the list on this phone.');
-const log = (stock, meta, move) => { stock.moves.push({ id: meta.newId(), at: meta.at, by: meta.by, ...move }); };
+const log = (stock, meta, move) => {
+  const line = { id: meta.newId(), at: meta.at, by: meta.by, ...move };
+  stock.moves.push(line);
+  if (stock.outbox) stock.outbox.push(line.id);                      // still to be sent to the server
+  return line;
+};
+const touch = (stock, id, meta) => { stock.items[id].updated_at = meta.at; if (stock.dirty && !stock.dirty.includes(id)) stock.dirty.push(id); };
 
 const FIELDS = ['name', 'category', 'kind', 'price', 'reorder', 'expiry', 'active'];
 function fieldsFrom(input, current) {
@@ -62,6 +68,7 @@ export function addItem(stock, input, meta) {
   const item = fieldsFrom({ name: '', price: '', ...input }, base);
   if (sameName(stock, item.name)) fail('DUPLICATE', `${item.name} is already on the list.`);
   stock.items[item.id] = item;
+  touch(stock, item.id, meta);
   log(stock, meta, { type: 'ITEM_ADDED', item_id: item.id, after: Object.fromEntries(FIELDS.map((f) => [f, item[f]])) });
   return item;
 }
@@ -75,6 +82,7 @@ export function updateItem(stock, id, changes, meta) {
   if (!changed.length) return item;
   log(stock, meta, { type: 'ITEM_CHANGED', item_id: id, before: Object.fromEntries(changed.map((f) => [f, item[f]])), after: Object.fromEntries(changed.map((f) => [f, next[f]])) });
   stock.items[id] = next;
+  touch(stock, id, meta);
   return next;
 }
 
@@ -112,6 +120,31 @@ export function count(stock, id, { qty }, meta) {
   const q = toQtyM(item, qty, { allowZero: true });
   log(stock, meta, { type: 'COUNT', item_id: id, qty_m: q - item.qty_m, counted_m: q });
   item.qty_m = q;
+  item.counted_at = meta.at;
+  return item;
+}
+
+/** A team member's count: it changes nothing until the Business Owner approves it. */
+export function requestCount(stock, id, { qty }, meta) {
+  const item = itemOf(stock, id);
+  if (isService(item)) fail('SERVICE', `${item.name} is a service: it has no stock.`);
+  log(stock, meta, { type: 'COUNT_REQUEST', item_id: id, counted_m: toQtyM(item, qty, { allowZero: true }) });
+  return item;
+}
+
+const MOVING = ['OPENING', 'RECEIVE', 'PURCHASE', 'SALE', 'WRITEOFF', 'VOID'];
+/** The Owner approves or refuses a team count. An approved count is the quantity at the TIME COUNTED: what happened after it still applies. */
+export function decideCount(stock, requestId, approve, meta) {
+  const req = stock.moves.find((m) => m.id === requestId && m.type === 'COUNT_REQUEST');
+  if (!req || stock.moves.some((m) => m.request_id === requestId)) fail('NO_COUNT', 'This count has already been dealt with.');
+  const item = itemOf(stock, req.item_id);
+  if (!approve) { log(stock, meta, { type: 'COUNT_REJECTED', item_id: item.id, request_id: requestId }); return item; }
+  if (item.counted_at && item.counted_at > req.at) fail('NO_COUNT', `${item.name} has been counted again since. Refuse this older count.`);
+  const since = stock.moves.filter((m) => m.item_id === item.id && MOVING.includes(m.type) && (m.of_at || m.at) > req.at).reduce((s, m) => s + m.qty_m, 0);
+  const next = req.counted_m + since;
+  log(stock, { ...meta, at: req.at }, { type: 'COUNT', item_id: item.id, qty_m: next - item.qty_m, counted_m: req.counted_m, request_id: requestId });
+  item.qty_m = next;
+  item.counted_at = req.at;
   return item;
 }
 
@@ -171,7 +204,9 @@ export function reverseRecord(stock, ref, meta) {
   done.forEach((m) => {
     const item = stock.items[m.item_id];
     if (!item) return;
-    if (stock.moves.slice(stock.moves.indexOf(m) + 1).some((x) => x.type === 'COUNT' && x.item_id === m.item_id)) return;
+    const at = stock.moves.indexOf(m);
+    if (stock.moves.some((x, n) => x.type === 'COUNT' && x.item_id === m.item_id && (x.at > m.at || (x.at === m.at && n > at)))) return;
+    if (item.counted_at && item.counted_at > m.at) return;
     if (m.type === 'PURCHASE') {
       if (item.qty_m < m.qty_m) fail('NOT_ENOUGH', `Some of this ${item.name} has already been sold, so the purchase cannot be voided. Count the stock instead.`);
       const rest = item.qty_m - m.qty_m;
@@ -181,7 +216,7 @@ export function reverseRecord(stock, ref, meta) {
       }
     }
     item.qty_m -= m.qty_m;
-    log(stock, meta, { type: 'VOID', item_id: m.item_id, qty_m: -m.qty_m, ref });
+    log(stock, meta, { type: 'VOID', item_id: m.item_id, qty_m: -m.qty_m, ref, of_at: m.at, ...(m.type === 'PURCHASE' && m.cost !== null && m.cost !== undefined ? { cost: m.cost } : {}) });
   });
   return done.length;
 }
@@ -189,7 +224,8 @@ export function reverseRecord(stock, ref, meta) {
 /** Old history is dropped; the quantities are kept on the items themselves. Returns how many lines went. */
 export function pruneMoves(stock, cutoffIso) {
   const before = stock.moves.length;
-  stock.moves = stock.moves.filter((m) => m.at >= cutoffIso);
+  const keep = new Set(stock.outbox || []);
+  stock.moves = stock.moves.filter((m) => m.at >= cutoffIso || keep.has(m.id) || m.type === 'COUNT_REQUEST');
   return before - stock.moves.length;
 }
 

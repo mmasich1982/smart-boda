@@ -23,3 +23,4 @@ export const addBusinessType = async (t) => (await client.post('/admin/business-
 export const updateBusinessType = async (id, t) => (await client.patch(`/admin/business-types/${id}`, t)).data;
 
 export const getBusinessPerformance = async (id, view = 'monthly', periods) => (await client.get(`/admin/businesses/${id}/performance`, { params: { view, ...(periods ? { periods } : {}) } })).data;
+export const getBusinessStock = async (id) => (await client.get(`/admin/businesses/${id}/stock`)).data;

@@ -76,6 +76,7 @@ async function pullBusiness(client, entry) {
   const { profile } = await refreshBusinessProfile(id);
   if (!profile || !profile.active) return;
   const keepLocal = new Set((await readPendingMap(id)).keys());                           // changes still waiting on this phone win over the server copy
+  try { await s.syncStock(client.stockApi); } catch (e) { /* stock waits for the next cycle; records still come */ }        // RELEASE 5.5 build 2 step 3
   const owner = s.isOwner(profile);
   const data = await s.getData();
   if (owner) {
@@ -84,6 +85,19 @@ async function pullBusiness(client, entry) {
   } else {
     await s.mergeBundle(await client.businessMine(id, data.meta.mineSince), { owner: false, keepLocal });               // own records + suppliers
   }
+}
+
+let nudge = null;
+/** A stock change was just made: send it soon if there is internet (otherwise the next sync cycle does). */
+export function syncStockSoon(businessId) {
+  if (nudge) return;
+  nudge = setTimeout(async () => {
+    nudge = null;
+    try {
+      if (!(await getLocalAuthToken()) || !(await isOnlineNow())) return;
+      await (await scoped(businessId)).syncStock(require('../api/businessClient').stockApi);
+    } catch { /* the sync cycle tries again */ }
+  }, 1500);
 }
 
 export function runBusinessSyncCycle() {

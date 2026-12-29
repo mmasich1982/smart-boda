@@ -46,7 +46,8 @@ const pendingClientIds = (businessId) => async () => {
   } catch (e) { /* unreadable queue: treat as nothing waiting is unknown -> keep everything */ out.add('__unknown__'); }
   return out;
 };
-const makeStore = (businessId) => createBusinessStore({ kv, enqueue: (item) => addToSyncQueue(item), pendingClientIds: pendingClientIds(businessId), identity: async () => ({ rider_id: await getLocalRiderId() }), businessId });
+const makeStore = (businessId) => createBusinessStore({ kv, enqueue: (item) => addToSyncQueue(item), pendingClientIds: pendingClientIds(businessId), identity: async () => ({ rider_id: await getLocalRiderId() }), businessId,
+  stockChanged: () => require('./businessSyncService').syncStockSoon(businessId) });      // RELEASE 5.5 build 2 step 3
 export const registry = createBusinessRegistry({ kv, makeStore });
 
 let migrated = null;

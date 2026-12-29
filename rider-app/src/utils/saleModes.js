@@ -31,6 +31,15 @@ export const seesCosts = (p) => STOCK_PERMISSIONS.some((x) => mayDo(p, x));
 export const hasItemList = (p) => !!p && !isCanteen(p) && saleModeOf(p) !== 'CALCULATOR';
 export const mayOpenItems = (p) => hasItemList(p) && seesCosts(p);
 
+/** The stock tiles on Home (hidden for Calculator-only businesses; a canteen keeps its own). */
+export const stockTiles = (p) => {
+  const on = hasItemList(p);
+  return {
+    receive: on && mayDo(p, 'receive_stock'), writeoff: on && mayDo(p, 'writeoff'), suppliers: on && !!(p.role === 'OWNER' || p.can_see_purchases),
+    reorder: on && (mayDo(p, 'receive_stock') || mayDo(p, 'items_prices')), shift: on && mayDo(p, 'sell'), stockReports: on && mayDo(p, 'view_reports'),
+  };
+};
+
 /** Who may take stock in (the Stock / Items tab of Purchases). */
 export const mayReceiveStock = (p) => !!p && (p.role === 'OWNER' || !!(p.permissions && p.permissions.receive_stock));
 

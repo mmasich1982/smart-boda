@@ -11,7 +11,7 @@
 # Tile permissions (can the Sales/Service Person see Business Purchases / Business Expenses) are stored here from day one
 # (business default + per-person override, NULL = "Same as business") but are only ENFORCED in a later release.
 import uuid
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Index, CheckConstraint, Numeric, LargeBinary, func, text
+from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Index, CheckConstraint, Numeric, LargeBinary, func, text, Date, JSON
 from sqlalchemy.orm import deferred
 from sqlalchemy.dialects.postgresql import UUID
 from app.database import Base
@@ -114,3 +114,42 @@ class BusinessUserPermission(Base):
     sell_changed_at = Column(DateTime(timezone=True))
     changed_by = Column(String(80))
     changed_at = Column(DateTime(timezone=True))
+
+
+# ------------------------------------------------------------------------------------------------ RELEASE 5.5 build 2 step 3: stock copies
+# The server RELAYS and STORES what the phones send. It never calculates, checks or corrects stock.
+class BusinessStockItem(Base):
+    """One current copy of each item of a business (name, price, reorder level ...). The latest save wins."""
+    __tablename__ = "business_stock_item"
+    business_id = Column(UUID(as_uuid=True), ForeignKey("business.id", ondelete="CASCADE"), primary_key=True)
+    item_id = Column(String(64), primary_key=True)
+    data = Column(JSON, nullable=False)
+    saved_at = Column(DateTime(timezone=True), nullable=False)          # when the person saved it (phone time)
+    updated_by = Column(String(80))
+
+
+class BusinessStockQuantity(Base):
+    """One copy per business of the current quantities, written by the Owner's phone. `version` stops one phone overwriting another's newer copy."""
+    __tablename__ = "business_stock_quantity"
+    business_id = Column(UUID(as_uuid=True), ForeignKey("business.id", ondelete="CASCADE"), primary_key=True)
+    version = Column(Integer, nullable=False, default=0)
+    data = Column(JSON, nullable=False)
+    as_of = Column(DateTime(timezone=True), nullable=False)
+
+
+class BusinessStockLine(Base):
+    """A stock change waiting to be folded into the quantities copy. After folding, the id is kept (without its data) so a resend never counts twice."""
+    __tablename__ = "business_stock_line"
+    business_id = Column(UUID(as_uuid=True), ForeignKey("business.id", ondelete="CASCADE"), primary_key=True)
+    line_id = Column(String(64), primary_key=True)
+    data = Column(JSON(none_as_null=True))
+    folded = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    received_at = Column(DateTime(timezone=True), nullable=False, index=True)
+
+
+class BusinessStockDay(Base):
+    """One compact stock record per business per day, written by the Owner's phone. Kept one year."""
+    __tablename__ = "business_stock_day"
+    business_id = Column(UUID(as_uuid=True), ForeignKey("business.id", ondelete="CASCADE"), primary_key=True)
+    day = Column(Date, primary_key=True)
+    data = Column(JSON, nullable=False)

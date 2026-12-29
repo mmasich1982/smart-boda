@@ -24,4 +24,10 @@ export const businessStatementFees = () => api.get('/business/statement-fees').t
 /** RELEASE 5.5 build 2: the Owner's Team screen (needs the internet). */
 export const businessTeam = (businessId) => api.get('/business/team', forBusiness(businessId)).then(data);
 export const businessTeamUpdate = (businessId, personId, changes) => api.patch(`/business/team/${personId}`, changes, forBusiness(businessId)).then(data);
+/** RELEASE 5.5 build 2 step 3: stock copies between the phones of one business (used by store.syncStock). */
+export const stockApi = {
+  get: (businessId) => api.get('/business/stock', forBusiness(businessId)).then(data),
+  push: (businessId, body) => api.post('/business/stock/push', body, forBusiness(businessId)).then(data),
+  putQuantities: (businessId, body) => api.put('/business/stock/quantities', body, forBusiness(businessId)).then(data),
+};
 export { forBusiness };

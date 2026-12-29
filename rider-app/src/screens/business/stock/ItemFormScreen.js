@@ -1,4 +1,4 @@
-//rider-app/src/screens/business/stock/ItemFormScreen.js
+// rider-app/src/screens/business/stock/ItemFormScreen.js
 // SMART BIZNA RELEASE 5.5 build 2: add an item, or open one: change its details and price, receive stock, write off, count, see what happened. Each part shows only
 // to a person who has that permission; the store checks again.
 import React, { useEffect, useState } from 'react';
@@ -12,7 +12,7 @@ import { mayDo, seesCosts } from '../../../utils/saleModes';
 import { kes } from '../../../utils/businessFormat';
 
 const EMPTY = { name: '', category: '', kind: 'GOODS', price: '', reorder: '', expiry: '', qty: '', cost: '' };
-const MOVE = { ITEM_ADDED: 'Added', ITEM_CHANGED: 'Changed', OPENING: 'Opening count', RECEIVE: 'Received', PURCHASE: 'Bought', SALE: 'Sold', WRITEOFF: 'Written off', COUNT: 'Counted', VOID: 'Voided' };
+const MOVE = { COUNT_REQUEST: 'Count sent for approval', COUNT_REJECTED: 'Count refused', ITEM_ADDED: 'Added', ITEM_CHANGED: 'Changed', OPENING: 'Opening count', RECEIVE: 'Received', PURCHASE: 'Bought', SALE: 'Sold', WRITEOFF: 'Written off', COUNT: 'Counted', VOID: 'Voided' };
 const say = (e) => Alert.alert('Items & Stock', e instanceof BusinessRuleError ? e.message : 'We could not save this. Please try again.');
 
 export default function ItemFormScreen({ navigation, route }) {
@@ -93,12 +93,9 @@ export default function ItemFormScreen({ navigation, route }) {
       {item && item.active && item.kind !== 'SERVICE' && mayDo(profile, 'count_stock') ? (
         <Card>
           <Text style={s.label}>Stock count</Text>
-          {profile.role === 'OWNER' ? (
-            <>
-              <Field label="Quantity counted on the shelf" value={counted} onChangeText={setCounted} keyboardType="decimal-pad" />
-              <Btn label="Save count" disabled={busy || counted === ''} onPress={() => run(() => store.countStock(item.id, { qty: counted }), () => setCounted(''))} />
-            </>
-          ) : <Hint>Counts by the team come with the next update, when the Business Owner can approve them.</Hint>}
+          <Field label="Quantity counted on the shelf" value={counted} onChangeText={setCounted} keyboardType="decimal-pad" />
+          {profile.role !== 'OWNER' ? <Hint>The stock changes when the Business Owner approves your count.</Hint> : null}
+          <Btn label="Save count" disabled={busy || counted === ''} onPress={() => run(() => store.countStock(item.id, { qty: counted }), () => setCounted(''))} />
         </Card>
       ) : null}
 

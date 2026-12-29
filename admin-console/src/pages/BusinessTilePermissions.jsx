@@ -9,6 +9,7 @@ import { useApiResource } from '../hooks/useApiResource';
 import Pagination from '../components/Pagination';
 import TriChoice, { errText } from '../components/TriChoice';
 import { TEAM_PERMISSIONS } from '../components/SaleModeSelect';
+import StockView from '../components/StockView';
 
 const tick = (ok) => (ok ? '✅ sees it' : '🚫 hidden');
 
@@ -83,6 +84,7 @@ export default function BusinessTilePermissions() {
                   </tbody>
                 </table>
               </div>)}
+            {b.sale_mode && b.sale_mode !== 'CALCULATOR' && b.business_type_code !== 'school_canteen' && <StockView business={b} />}
           </div>);
       })}
       {res.loading && <p className="muted">Loading…</p>}

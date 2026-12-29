@@ -1,4 +1,4 @@
-//rider-app/src/screens/business/stock/ItemSale.js
+// rider-app/src/screens/business/stock/ItemSale.js
 // SMART BIZNA RELEASE 5.5 build 2: the Stock / Items tab of New Sale/Service: tap items into the cart, choose how it is paid, save. Nothing can be sold that is not
 // in stock (as far as THIS phone knows); the store checks everything again when saving. A half-filled cart stays with its business, also when changing tabs.
 import React, { useState } from 'react';
@@ -7,6 +7,7 @@ import { Screen, BackLink, Title, Card, Row, Tabs, Field, Btn, Hint, Banner, Emp
 import BizDateField from '../BizDateField';
 import ItemGrid from './ItemGrid';
 import TodayHero from '../TodayHero';
+import StockAsOf from './StockAsOf';
 import store, { BusinessRuleError } from '../../../offline/businessRepository';
 import { lineCents, isService } from '../../../offline/stockEngine';
 import { eatDateString } from '../../../offline/businessReportUtils';
@@ -37,6 +38,7 @@ export default function ItemSale({ navigation, tabs, profile, items, reloadItems
   const setCart = (fn) => draft.setValue((d) => ({ ...d, cart: fn(d.cart) }));
   const saved = useTimedMessage(SAVED_MESSAGE_MS);
   const { data: today, reload } = useBizData(() => store.homeToday(), [profile && profile.role]);
+  const { data: info } = useBizData(() => store.stockInfo(), [profile && profile.business_id]);
   const shortcuts = useShortcuts('sale');
   const reportTile = useReportTiles('sale');
   const owner = !!profile && profile.role === 'OWNER';
@@ -70,6 +72,7 @@ export default function ItemSale({ navigation, tabs, profile, items, reloadItems
         </View>
       ) : (
         <View>
+          <StockAsOf info={info} />
           <ItemGrid items={items} today={eatDateString(Date.now())} disabled={(i, label) => !label.sellable} onPick={(i) => setCart((c) => addToCart(c, i))} />
           {mayOpenItems(profile) ? <Btn label="Items & Stock" kind="ghost" small onPress={() => navigation.navigate('BusinessItems')} style={{ marginBottom: 12 }} /> : null}
           <Card>

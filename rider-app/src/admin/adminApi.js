@@ -97,3 +97,4 @@ export const removeCanteenItemPicture = (b, id) => del(`${cb(b)}/items/${id}/ima
 export const listCatalogue = (params) => get('/admin/catalogue/items', params);
 export const uploadCataloguePicture = (id, dataBase64) => post(`/admin/catalogue/items/${id}/picture`, { data_base64: dataBase64 });
 export const removeCataloguePicture = (id) => del(`/admin/catalogue/items/${id}/picture`);
+export const getBusinessStock = (id) => get(`/admin/businesses/${id}/stock`);

@@ -9,6 +9,7 @@ import { AdminScreen, Card, Btn, Badge, Field, Tabs, Hint, Section, StatTile, St
 import GpsLocationPicker, { EMPTY_GPS, hasGps } from './GpsLocationPicker';       // the business GPS position replaces County > Sub-county > Ward
 import { formatCoords } from '../../admin/gpsLocation';
 import BusinessPerformancePanel from './BusinessPerformancePanel';
+import AdminStockView from './AdminStockView';
 import DropdownField from '../../components/DropdownField';
 import { listBusinesses, createBusiness, updateBusiness, removeBusiness, deactivateBusiness, reactivateBusiness, checkBusinessPhone, addBusinessUser, updateBusinessUser,
   removeBusinessUser, deactivateBusinessUser, reactivateBusinessUser, changeBusinessOwner, listBusinessTypes, addBusinessType, updateBusinessType, listStatementRequests, prepareStatement } from '../../admin/adminApi';
@@ -368,6 +369,7 @@ export function TilePermissionsScreen({ navigation }) {
               </View>
             ))}
             {!sellers.length ? <Hint>No Sales/Service Persons in this business yet.</Hint> : null}
+            {b.sale_mode && b.sale_mode !== 'CALCULATOR' && b.business_type_code !== 'school_canteen' ? <AdminStockView business={b} /> : null}
           </Card>
         );
       })}
