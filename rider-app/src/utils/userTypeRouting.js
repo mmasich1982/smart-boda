@@ -8,7 +8,7 @@
 export const homeKindFor = (status) => (status && status.user_type === 'admin' ? 'admin' : status && status.user_type === 'chama' ? 'chama' : status && (status.user_type === 'business' || (!status.user_type && status.business_id)) ? 'business' : 'rider');      // SMART BIZNA FIX: a status that lost user_type but still names a business is a business user
 
 export const OWNER_ROUTES = ['DailyTradeSummary', 'YesterdayNetProfit', 'BusinessFinancialPerformance', 'BusinessFinancialHistory', 'BusinessTransactions', 'StatementSetup', 'StatementPreview',
-  'StatementList', 'Notifications'];
+  'StatementList', 'Notifications', 'BusinessTeam'];
 export const PURCHASE_ROUTES = ['BusinessPurchases', 'RecordPurchase', 'PurchaseHistory', 'SupplierLipaDetails', 'SupplierLipaReport', 'RecordSupplierPayment', 'SupplierLipaAgeing'];
 export const EXPENSE_ROUTES = ['BusinessExpenses', 'RecordExpense', 'ExpenseHistory'];
 export const MULTI_BUSINESS_ROUTES = ['BusinessSwitcher', 'AllBusinesses'];       // MULTIPLE BUSINESSES: Owners only (staff belong to one business)

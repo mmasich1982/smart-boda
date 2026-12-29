@@ -25,7 +25,7 @@ import { offlineSalesFor } from '../../offline/canteenRepository';
 
 const EMPTY = { lines: [], pm: 'CASH', student: null, lipaName: '', lipaPhone: '', lipaDue: '' };
 
-export default function CanteenSaleScreen({ navigation }) {
+export default function CanteenSaleScreen({ navigation, tabs = null }) {
   const { t } = useCT();
   const c = useCanteen();
   const draft = useBizDraft('canteen_cart', EMPTY);
@@ -85,6 +85,7 @@ export default function CanteenSaleScreen({ navigation }) {
     <Screen>
       <BackLink onPress={() => navigation.navigate('BusinessHome')} label={`← ${t('common.home')}`} />
       <BrandBar level={c.outlet && c.outlet.level} title={t('sale.title')} sub={c.outlet ? c.outlet.name : ''} />
+      {tabs}
       <OfflineNote online={c.online} t={t} />
       <LoadState loading={c.loading || grid.loading} error={c.error || grid.error} t={t} onRetry={c.reload} hasData={!!(grid.data && c.boot)}>
         {grid.data ? (

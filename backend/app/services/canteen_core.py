@@ -9,6 +9,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.models import canteen as M
+from app.models.business import BusinessUserPermission
 from app.services import canteen_rules as R
 
 OWNER = "OWNER"
@@ -83,7 +84,8 @@ class Perm:
     """What one person may do in the canteen. The Owner may do everything at every outlet; a Sales/Service Person has the flags saved for them (new table canteen_user_perm)."""
     FLAGS = ("can_receive_stock", "can_topup", "can_writeoff", "can_count", "can_manage_students", "can_preorder", "can_view_reports")
 
-    def __init__(self, is_owner, row=None):
+    def __init__(self, is_owner, row=None, sell=True):
+        self.can_sell = is_owner or sell          # RELEASE 5.5 build 2: kept with the Team permissions (business_user_permission)
         self.is_owner = is_owner
         self.row = row
         self.outlet_ids = [] if (is_owner or not row) else [str(x) for x in (row.outlet_ids or [])]
@@ -96,7 +98,7 @@ class Perm:
 
     def as_dict(self):
         d = {f: getattr(self, f) for f in self.FLAGS}
-        d.update(is_owner=self.is_owner, outlet_ids=self.outlet_ids)
+        d.update(is_owner=self.is_owner, outlet_ids=self.outlet_ids, can_sell=self.can_sell)
         return d
 
     def need(self, flag):
@@ -106,7 +108,8 @@ class Perm:
 
 def perm_of(db: Session, bu) -> Perm:
     row = db.query(M.CanteenUserPerm).filter(M.CanteenUserPerm.business_user_id == bu.id).first()
-    return Perm(bu.role == OWNER, row)
+    team = db.query(BusinessUserPermission).filter(BusinessUserPermission.business_user_id == bu.id).first()
+    return Perm(bu.role == OWNER, row, team.sell if team else True)
 
 
 def outlet_of(db: Session, business_id, outlet_id, perm: Optional[Perm] = None, need_active=True) -> M.CanteenOutlet:

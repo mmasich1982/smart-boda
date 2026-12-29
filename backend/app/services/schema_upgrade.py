@@ -4,6 +4,7 @@
 #   1. takes a database lock so two instances cannot upgrade together (PostgreSQL advisory lock; skipped on SQLite);
 #   2. applies release 011 (WALLET allowed as a payment method on business_sale) if the live check does not yet allow it;
 #   3. applies release 012 (additive: the catalogue tables exist; the 27 starter products become catalogue products; school items with the same names are linked; the first batch of 5.0 pictures is converted);
+#   3b. applies release 013 (business.sale_mode). It runs first, because every query on business reads that column;
 #   4. records each step in schema_release_log; repeating a step is harmless; a failed step is logged and the app STILL STARTS (the same stance as the seeds), and `status()` reports it.
 # It never renames or drops anything. The .sql files in database/smart_bizna/ remain for manual use; 012 has a rollback file.
 import logging
@@ -16,6 +17,7 @@ LOCK_KEY = 5_5_0012          # arbitrary, fixed number for pg_advisory_lock
 
 STEP_011 = "011_wallet_payment"
 STEP_012 = "012_catalogue_one_picture"
+STEP_013 = "013_sale_mode_team_permissions"
 
 
 def _is_pg(db: Session) -> bool:
@@ -59,6 +61,17 @@ def apply_012(db: Session) -> str:
     return f"starter products {seeded['created']} new, {linked} school items linked, {conv['converted']} pictures converted, {conv['remaining']} left (converted on use)"
 
 
+def apply_013(db: Session) -> str:
+    """business.sale_mode (a column on an existing table, which create_all never adds). The new business_user_permission table is made by init_db."""
+    if not _is_pg(db):
+        return "skipped (not PostgreSQL)"
+    db.execute(text("ALTER TABLE business ADD COLUMN IF NOT EXISTS sale_mode VARCHAR(12) NOT NULL DEFAULT 'CALCULATOR'"))
+    db.execute(text("ALTER TABLE business DROP CONSTRAINT IF EXISTS ck_business_sale_mode"))
+    db.execute(text("ALTER TABLE business ADD CONSTRAINT ck_business_sale_mode CHECK (sale_mode IN ('CALCULATOR','ITEMS','BOTH'))"))
+    db.commit()
+    return "applied"
+
+
 def run(db: Session) -> dict:
     """Apply what is missing. Returns {step: message}. Never raises."""
     out = {}
@@ -68,7 +81,7 @@ def run(db: Session) -> dict:
             # A session-level advisory lock belongs to ONE connection, so it is taken and released on a connection kept just for this (the ORM session may use others while it commits).
             lock_conn = db.get_bind().connect()
             lock_conn.execute(text("SELECT pg_advisory_lock(:k)"), {"k": LOCK_KEY})
-        for step, fn in ((STEP_011, apply_011), (STEP_012, apply_012)):
+        for step, fn in ((STEP_013, apply_013), (STEP_011, apply_011), (STEP_012, apply_012)):
             try:
                 if step == STEP_012 and _logged(db, step):
                     # 012's data steps are safe to repeat and cheap: keep converting 5.0 pictures in batches on later starts until none remain

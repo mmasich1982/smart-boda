@@ -13,9 +13,11 @@
 // without going Home. The report's back link brings the person back here (back target 'NewSale'); a half-keyed sale is kept as a draft meanwhile.
 import React, { useState } from 'react';
 import { Alert, Text, View } from 'react-native';
-import { Screen, BackLink, Title, Sub, Card, Row, Tabs, Field, Btn, Hint, Banner, ShortcutBar, s, C } from './BizUI';
+import { Screen, BackLink, Title, Sub, Card, Row, Tabs, Field, Btn, Hint, Banner, ShortcutBar, Empty, s, C } from './BizUI';
 import BizDateField from './BizDateField';
 import BizCalculator from './BizCalculator';
+import useSaleModeTabs from '../../components/SaleModeTabs';
+import { maySell } from '../../utils/saleModes';
 import store, { BusinessRuleError } from '../../offline/businessRepository';
 import { useBizDraft, useBizData, useBusinessProfile } from '../../hooks/useBusiness';
 import useShortcuts, { useReportTiles } from '../../hooks/useShortcuts';
@@ -37,7 +39,31 @@ export function TodayHero({ owner, today }) {
   );
 }
 
+/** RELEASE 5.5 build 2: the one way into a sale, for every business type. What it shows follows the business's sale mode. */
 export default function NewSaleScreen({ navigation }) {
+  const { profile } = useBusinessProfile();
+  const { tab, bar } = useSaleModeTabs(profile);
+  if (!maySell(profile)) return <Notice navigation={navigation} bar={null}><Banner tone="amber" text="Selling has not been allowed for you. Please ask the Business Owner." /></Notice>;
+  if (tab === 'CALC') return <CalculatorSale navigation={navigation} bar={bar} />;
+  if (profile && profile.business_type_code === 'school_canteen') {
+    const CanteenSaleScreen = require('../canteen/CanteenSaleScreen').default;      // the canteen's picture grid and cart (loaded only for a canteen)
+    return <CanteenSaleScreen navigation={navigation} tabs={bar} />;
+  }
+  return <Notice navigation={navigation} bar={bar}><Empty>Your item list is not ready yet. Stock / Items selling for your business type comes in the next update.</Empty></Notice>;
+}
+
+function Notice({ navigation, bar, children }) {
+  return (
+    <Screen>
+      <BackLink onPress={() => navigation.navigate('BusinessHome')} />
+      <Title>New Sale/Service</Title>
+      {bar}
+      {children}
+    </Screen>
+  );
+}
+
+function CalculatorSale({ navigation, bar }) {
   const [total, setTotal] = useState(0), [expr, setExpr] = useState(''), [busy, setBusy] = useState(false);
   const [calcKey, setCalcKey] = useState(0);         // a new key starts a fresh calculator after each saved sale
   // MULTIPLE BUSINESSES: a half-entered sale is kept WITH ITS BUSINESS (calculator keys, method, Lipa Later customer) and is cleared once saved.
@@ -70,6 +96,7 @@ export default function NewSaleScreen({ navigation }) {
     <Screen>
       <BackLink onPress={() => navigation.navigate('BusinessHome')} />
       <Title>New Sale/Service</Title>
+      {bar}
       <Sub>Enter the sale/service amount on the calculator.</Sub>
       {draft.ready ? <BizCalculator key={calcKey} onTotal={setTotal} onExpression={setExpr} initialKeys={keys} onKeys={(k) => upd({ keys: k })} /> : null}
       <Card><Row k="Sale/Service Total" v={kes(total)} bold color={total > 0 ? C.green : C.soft} /></Card>

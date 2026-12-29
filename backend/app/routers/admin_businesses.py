@@ -28,23 +28,26 @@ import math
 import re
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
-from typing import List, Optional
+from typing import List, Optional, Literal
 from uuid import UUID as RowId   # NOT "UUID": star-imports of the models bring SQLAlchemy's UUID column type into scope
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import object_session, Session
 from app.auth import require_admin
 from app.database import get_db
 from app.models.admin_user import AdminUser
-from app.models.business import (Business, BusinessUser, BusinessTypeMaster, OWNER, SALES_PERSON, AWAITING, REGISTERED, INACTIVE,
+from app.models.canteen import CanteenUserPerm
+from app.models.business import (BusinessUserPermission, Business, BusinessUser, BusinessTypeMaster, OWNER, SALES_PERSON, AWAITING, REGISTERED, INACTIVE,
                                  PENDING_SETUP, ACTIVATED)
 from app.routers.mobile_number import validate_mobile_number
 from app.services.group_roles import phone_key
 from app.services.individual_rider_service import find_phone_conflict
 from app.services.business_service import existing_owner, business_memberships
 from app.services import business_performance_service as perf
+from app.services import team_permissions as TP
+from app.routers.business_ops import TeamPermsIn
 from app.services import business_net_profit_service as npf
 
 router = APIRouter(prefix="/admin/businesses", tags=["admin-businesses"], dependencies=[Depends(require_admin)])
@@ -62,6 +65,7 @@ class BusinessUserIn(BaseModel):
     mobile_number: str = Field(min_length=9, max_length=20)
     can_see_purchases: Optional[bool] = None       # per-person choice for a Sales/Service Person; None = Same as business
     can_see_expenses: Optional[bool] = None
+    permissions: Optional[TeamPermsIn] = None      # RELEASE 5.5 build 2: Team permissions of a Sales/Service Person; left out = may sell, nothing else
     same_owner: bool = False                       # MULTIPLE BUSINESSES, user 1 only: the Administrator confirmed this number is an EXISTING Owner getting another business
 
     @field_validator("full_name")
@@ -83,6 +87,7 @@ class BusinessIn(BaseModel):
     sales_can_see_purchases: bool = False          # business default for every Sales/Service Person (always saved, never empty)
     sales_can_see_expenses: bool = False
     business_type_code: str                                # the Administrator chooses the Business Type at pre-registration (required)
+    sale_mode: Literal["CALCULATOR", "ITEMS", "BOTH"]      # RELEASE 5.5 build 2: how sales and purchases are captured (required)
     latitude: Optional[float] = None                       # the business GPS position, captured by the Administrator (required unless an old app sends the three place ids)
     longitude: Optional[float] = None
     location_accuracy_m: Optional[float] = None            # metres, as reported by the device (omit for a typed position)
@@ -138,11 +143,16 @@ def working_permissions(u: BusinessUser, b: Business):
             b.sales_can_see_expenses if u.can_see_expenses is None else u.can_see_expenses)
 
 
-def _user_row(u: BusinessUser, b: Business) -> dict:
+def _who(admin) -> str:
+    return (getattr(admin, "name", None) or "Administrator")[:80]
+
+
+def _user_row(u: BusinessUser, b: Business, perms: dict) -> dict:
     purchases, expenses = working_permissions(u, b)
     return {"id": str(u.id), "full_name": u.full_name, "mobile_number": u.mobile_number, "role": u.role, "status": u.status,
             "can_see_purchases": u.can_see_purchases, "can_see_expenses": u.can_see_expenses,           # NULL = Same as business
             "purchases_allowed": purchases, "expenses_allowed": expenses,                                # the working answer
+            "permissions": perms, "can_see_costs": TP.sees_costs(perms, u.role == OWNER),
             "registered_at": u.registered_at.isoformat() if u.registered_at else None}
 
 
@@ -172,9 +182,14 @@ def _place_names(db: Session, rows) -> dict:
 def _row(b: Business, users, type_name=None, places=None, also=None) -> dict:
     users = sorted(users, key=lambda u: (u.role != OWNER, u.created_at or 0))
     also = also or {}
+    db = object_session(b)
+    rows = {r.business_user_id: r for r in db.query(BusinessUserPermission).filter_by(business_id=b.id).all()}
+    canteen = ({r.business_user_id: r for r in db.query(CanteenUserPerm).filter_by(business_id=b.id).all()}
+               if b.business_type_code == TP.CANTEEN_TYPE else {})
+    perms = {u.id: TP.permissions_of(u, b.business_type_code, rows.get(u.id), canteen.get(u.id)) for u in users}
     return {"also_owns": also.get(b.id, []), "id": str(b.id), "business_name": b.business_name, "business_type_code": b.business_type_code, "business_type": type_name, **_place(b, places),
             "status": b.status, "sales_can_see_purchases": b.sales_can_see_purchases, "sales_can_see_expenses": b.sales_can_see_expenses,
-            "created_at": b.created_at.isoformat() if b.created_at else None, "users": [_user_row(u, b) for u in users]}
+            "created_at": b.created_at.isoformat() if b.created_at else None, "sale_mode": b.sale_mode, "users": [_user_row(u, b, perms[u.id]) for u in users]}
 
 
 def _type_name(db: Session, b: Business):
@@ -329,7 +344,7 @@ def create_business(body: BusinessIn, db: Session = Depends(get_db), admin: Admi
         raise HTTPException(422, "Capture the business location (GPS) before registering.")
     _check_gps(body.latitude, body.longitude, body.location_accuracy_m, body.location_source)      # refuse a bad position before anything is saved
     type_code = _check_type(db, body.business_type_code)
-    b = Business(business_name=body.business_name, status=PENDING_SETUP, created_by_admin_id=admin.id, business_type_code=type_code,
+    b = Business(business_name=body.business_name, status=PENDING_SETUP, created_by_admin_id=admin.id, business_type_code=type_code, sale_mode=body.sale_mode,
                  sales_can_see_purchases=body.sales_can_see_purchases, sales_can_see_expenses=body.sales_can_see_expenses)
     _set_gps(b, body.latitude, body.longitude, body.location_accuracy_m, body.location_source)         # new registrations store the position, never the three place ids
     db.add(b)
@@ -344,10 +359,14 @@ def create_business(body: BusinessIn, db: Session = Depends(get_db), admin: Admi
             if owner_info["registered"]:
                 b.status = ACTIVATED                                  # they have already set up: the new business is live at once
             continue
-        db.add(BusinessUser(business_id=b.id, full_name=u.full_name, mobile_number=u.mobile_number, phone_key=phone_key(u.mobile_number),
-                            role=OWNER if owner else SALES_PERSON, status=AWAITING,
-                            can_see_purchases=None if owner else u.can_see_purchases,      # the Owner always sees both tiles
-                            can_see_expenses=None if owner else u.can_see_expenses))
+        person = BusinessUser(business_id=b.id, full_name=u.full_name, mobile_number=u.mobile_number, phone_key=phone_key(u.mobile_number),
+                              role=OWNER if owner else SALES_PERSON, status=AWAITING,
+                              can_see_purchases=None if owner else u.can_see_purchases,      # the Owner always sees both tiles
+                              can_see_expenses=None if owner else u.can_see_expenses)
+        db.add(person)
+        if not owner and u.permissions and u.permissions.changes():
+            db.flush()
+            TP.save(db, b, person, u.permissions.changes(), _who(admin))
     try:
         db.commit()
     except IntegrityError:                                            # two saves at once: the unique index wins
@@ -380,6 +399,7 @@ class BusinessPatch(BaseModel):
     sales_can_see_purchases: Optional[bool] = None          # the business default: always a Yes or a No, never empty
     sales_can_see_expenses: Optional[bool] = None
     business_type_code: Optional[str] = None                # the Administrator may correct the Business Type
+    sale_mode: Optional[Literal["CALCULATOR", "ITEMS", "BOTH"]] = None
     latitude: Optional[float] = None                        # capture the GPS position again (or for the first time, for a business registered before the change): send both
     longitude: Optional[float] = None
     location_accuracy_m: Optional[float] = None
@@ -396,6 +416,7 @@ class UserPatch(BaseModel):
     mobile_number: Optional[str] = Field(default=None, min_length=9, max_length=20)
     can_see_purchases: Optional[bool] = None                # send null to go back to "Same as business"
     can_see_expenses: Optional[bool] = None
+    permissions: Optional[TeamPermsIn] = None               # only the permissions being changed
 
     @field_validator("full_name")
     @classmethod
@@ -428,6 +449,10 @@ def update_business(business_id: RowId, body: BusinessPatch, db: Session = Depen
         if not body.business_type_code:
             raise HTTPException(422, "Choose a valid business type.")
         b.business_type_code = _check_type(db, body.business_type_code)
+    if "sale_mode" in sent:
+        if not body.sale_mode:
+            raise HTTPException(422, "Choose how sales are captured: Calculator, Stock / Items, or Both.")
+        b.sale_mode = body.sale_mode
     if sent & {"latitude", "longitude"}:                                          # the Administrator captures the GPS position (both together)
         _set_gps(b, body.latitude, body.longitude, body.location_accuracy_m, body.location_source)
     for f in ("sales_can_see_purchases", "sales_can_see_expenses"):
@@ -464,7 +489,7 @@ def reactivate_business(business_id: RowId, db: Session = Depends(get_db)):
 
 
 @router.post("/{business_id}/users", status_code=201)
-def add_user(business_id: RowId, body: BusinessUserIn, db: Session = Depends(get_db)):
+def add_user(business_id: RowId, body: BusinessUserIn, db: Session = Depends(get_db), admin: AdminUser = Depends(require_admin)):
     """A new Sales/Service Person for an existing business. They set up like everyone else; the Business Type is pre-selected."""
     b = _get(db, business_id)
     if b.status == INACTIVE:
@@ -472,9 +497,13 @@ def add_user(business_id: RowId, body: BusinessUserIn, db: Session = Depends(get
     c = find_phone_conflict(db, body.mobile_number)
     if c:
         raise HTTPException(409, c["message"] + " Use a different number.")
-    db.add(BusinessUser(business_id=b.id, full_name=body.full_name, mobile_number=body.mobile_number, phone_key=phone_key(body.mobile_number),
-                        role=SALES_PERSON, status=AWAITING, can_see_purchases=body.can_see_purchases, can_see_expenses=body.can_see_expenses))
+    person = BusinessUser(business_id=b.id, full_name=body.full_name, mobile_number=body.mobile_number, phone_key=phone_key(body.mobile_number),
+                          role=SALES_PERSON, status=AWAITING, can_see_purchases=body.can_see_purchases, can_see_expenses=body.can_see_expenses)
+    db.add(person)
     try:
+        if body.permissions and body.permissions.changes():
+            db.flush()
+            TP.save(db, b, person, body.permissions.changes(), _who(admin))
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -483,7 +512,7 @@ def add_user(business_id: RowId, body: BusinessUserIn, db: Session = Depends(get
 
 
 @router.patch("/{business_id}/users/{user_id}")
-def update_user(business_id: RowId, user_id: RowId, body: UserPatch, db: Session = Depends(get_db)):
+def update_user(business_id: RowId, user_id: RowId, body: UserPatch, db: Session = Depends(get_db), admin: AdminUser = Depends(require_admin)):
     b = _get(db, business_id)
     u = _get_user(db, b, user_id)
     sent = body.model_fields_set
@@ -494,6 +523,10 @@ def update_user(business_id: RowId, user_id: RowId, body: UserPatch, db: Session
         raise HTTPException(409, "This Owner has more than one business, so the name and number are shared and cannot be edited here.")   # one person, one number
     if ({"can_see_purchases", "can_see_expenses"} & sent) and u.role == OWNER:
         raise HTTPException(422, "The Business Owner always sees both tiles, so there is nothing to choose.")
+    if "permissions" in sent and body.permissions is not None and body.permissions.changes():
+        if u.role == OWNER:
+            raise HTTPException(422, "The Business Owner can always do everything, so there is nothing to choose.")
+        TP.save(db, b, u, body.permissions.changes(), _who(admin))
     if "full_name" in sent and body.full_name is not None:
         u.full_name = body.full_name
     if "mobile_number" in sent and body.mobile_number is not None and phone_key(body.mobile_number) != u.phone_key:

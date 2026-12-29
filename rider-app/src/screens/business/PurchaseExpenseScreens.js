@@ -12,8 +12,10 @@ import { Screen, BackLink, Title, Sub, Card, Row, Field, Btn, Tabs, Section, Emp
 import DropdownField from '../../components/DropdownField';
 import { EXPENSE_TYPES } from '../../utils/businessLists';
 import BizCalculator from './BizCalculator';
+import useSaleModeTabs from '../../components/SaleModeTabs';
+import { mayReceiveStock } from '../../utils/saleModes';
 import store, { BusinessRuleError } from '../../offline/businessRepository';
-import { useBizDraft } from '../../hooks/useBusiness';
+import { useBizDraft, useBusinessProfile } from '../../hooks/useBusiness';
 import useShortcuts, { useReportTiles } from '../../hooks/useShortcuts';
 import { kes, defaultDueDate } from '../../utils/businessFormat';
 import BizDateField from './BizDateField';
@@ -42,7 +44,28 @@ export const BusinessExpensesScreen = ({ navigation }) => <Hub navigation={navig
 // LIPA LATER works exactly like Sales/Services: choosing it shows Supplier Name, Supplier Mobile Number and Payment Due Date RIGHT HERE under the Payment Method
 // (no other screen opens). Save writes to the phone first, clears the calculator and the supplier boxes, and opens the Purchase History (an owed purchase opens the
 // Lipa Later Suppliers Report, where it appears). A refused save keeps everything keyed and says why.
+/** RELEASE 5.5 build 2: purchases follow the business's sale mode. Each tab saves its own purchase; only an item purchase adds stock. */
 export function RecordPurchaseScreen({ navigation }) {
+  const { profile } = useBusinessProfile();
+  const { tab, bar } = useSaleModeTabs(profile);
+  if (tab === 'CALC') return <CalculatorPurchase navigation={navigation} bar={bar} />;
+  const canteen = !!profile && profile.business_type_code === 'school_canteen';
+  if (canteen && mayReceiveStock(profile)) {
+    const { CanteenReceiveStockScreen } = require('../canteen/CanteenStockScreens');
+    return <CanteenReceiveStockScreen navigation={navigation} tabs={bar} />;
+  }
+  return (
+    <Screen>
+      <BackLink label="← Purchases" onPress={() => navigation.navigate('BusinessPurchases')} />
+      <Title>Record Purchase</Title>
+      {bar}
+      <Empty>{canteen ? 'Receiving stock has not been allowed for you. Please ask the Business Owner.'
+        : 'Your item list is not ready yet. Stock / Items purchases for your business type come in the next update.'}</Empty>
+    </Screen>
+  );
+}
+
+function CalculatorPurchase({ navigation, bar }) {
   const [total, setTotal] = useState(0), [expr, setExpr] = useState(''), [busy, setBusy] = useState(false);
   const [calcKey, setCalcKey] = useState(0);                                  // a new key starts a fresh calculator
   const draft = useBizDraft('purchase', { keys: [], pm: 'CASH', name: '', phone: '', due: defaultDueDate() });   // MULTIPLE BUSINESSES: kept with its own business
@@ -66,6 +89,7 @@ export function RecordPurchaseScreen({ navigation }) {
     <Screen>
       <BackLink label="← Purchases" onPress={() => navigation.navigate('BusinessPurchases')} />
       <Title>Record Purchase</Title>
+      {bar}
       {draft.ready ? <BizCalculator key={calcKey} onTotal={setTotal} onExpression={setExpr} initialKeys={keys} onKeys={(k) => upd({ keys: k })} /> : null}
       <Card><Row k="PURCHASE AMOUNT" v={kes(total)} bold color={total > 0 ? C.red : C.soft} /></Card>
       <Text style={s.label}>Payment method</Text>

@@ -19,6 +19,7 @@
 //   payment  {client_id, sale_client_id, amount, pay_type, notes, received_by, trading_at}   (Lipa Later: the business's own server tables, the rider's rules)
 //   supplierPayment {client_id, purchase_client_id, amount, pay_type, notes, received_by (= who paid the supplier), trading_at}
 import { KENYA_MSISDN, cleanMobile } from '../utils/setupProfileLogic';
+import { maySell } from '../utils/saleModes';
 import * as R from './businessReportUtils';
 import * as D from './businessDaily';
 
@@ -70,8 +71,8 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
     if (!me || (me.business_id != null && String(me.business_id).trim().toLowerCase() !== BID)) rule('BUSINESS_MISMATCH', 'This profile is for a different business and was not saved.');   // never file B's profile under A (a partial update that names no business merges into this one)
     const old = await getProfile();
     const next = { ...(old || {}), ...me, business_id: (me.business_id != null ? String(me.business_id).trim().toLowerCase() : (old && old.business_id)) || undefined, fetchedAt: now() };
-    const changed = !old || ['role', 'business_id', 'business_name', 'active', 'can_see_purchases', 'can_see_expenses', 'business_type_code', 'business_type_name']
-      .some((k) => old[k] !== next[k]);
+    const changed = !old || ['role', 'business_id', 'business_name', 'active', 'can_see_purchases', 'can_see_expenses', 'business_type_code', 'business_type_name', 'sale_mode', 'permissions', 'can_see_costs']
+      .some((k) => JSON.stringify(old[k]) !== JSON.stringify(next[k]));
     await write(K(PROFILE_KEY), next);
     return { changed, profile: next };
   }
@@ -136,7 +137,8 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
   const cleanItems = (items) => (items || []).map((i) => ({ label: String(i.label || '').slice(0, 60), amount: Math.round(Number(i.amount) * 100) / 100 }));
 
   async function recordSale({ items, paymentMethod, customerName, customerPhone, dueDate, clientId }) {
-    const { me } = await ctx();
+    const { p, me } = await ctx();
+    if (!maySell(p)) rule('TILE_NOT_ALLOWED', 'Selling has not been allowed for you.');
     const its = cleanItems(items);
     const total = R.money(its.reduce((s, i) => s + R.cents(i.amount), 0));
     if (!its.length || !(total > 0)) rule('NO_AMOUNT', 'Please enter the sale/service amount first.');

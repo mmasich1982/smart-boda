@@ -12,6 +12,7 @@ import { createBusiness, checkBusinessPhone } from '../api/businesses';
 import BusinessTypeSelect from '../components/BusinessTypeSelect';
 import GpsLocationField, { EMPTY_GPS, hasGps } from '../components/GpsLocationField';   // the business GPS position replaces County > Sub-county > Ward
 import TriChoice, { errText } from '../components/TriChoice';
+import SaleModeSelect from '../components/SaleModeSelect';
 
 const PHONE_RE = /^(\+254|254|0)(7|1)[0-9]{8}$/;
 const clean = (v) => (v || '').replace(/[ -]/g, '');
@@ -22,6 +23,7 @@ const newRow = () => ({ key: ++seq, full_name: '', mobile_number: '', can_see_pu
 export default function RegisterBusiness() {
   const [name, setName] = useState('');
   const [type, setType] = useState('');                           // Business Type: chosen here by the Administrator, never by the business users
+  const [saleMode, setSaleMode] = useState('');               // RELEASE 5.5 build 2: required
   const [loc, setLoc] = useState(EMPTY_GPS);                   // the business GPS position, captured here by the Administrator
   const [rows, setRows] = useState(() => [newRow()]);
   const [salesPurchases, setSalesPurchases] = useState(false);   // both start at No
@@ -60,6 +62,7 @@ export default function RegisterBusiness() {
     const e = {};
     if (name.trim().length < 2) e.name = 'Business name is required (2 to 80 characters)';
     if (!type) e.type = 'Choose the business type, or add a new one';
+    if (!saleMode) e.saleMode = 'Choose how sales are captured';
     if (!hasGps(loc)) e.location = 'Capture the business location (or type the position)';
     rows.forEach((r) => {
       if (r.full_name.trim().length < 2) e[`n${r.key}`] = 'Name is required';
@@ -75,7 +78,7 @@ export default function RegisterBusiness() {
     setSaving(true);
     try {
       const res = await createBusiness({
-        business_name: name.trim(), business_type_code: type,
+        business_name: name.trim(), business_type_code: type, sale_mode: saleMode,
         latitude: loc.latitude, longitude: loc.longitude, location_accuracy_m: loc.source === 'gps' ? loc.accuracy : null, location_source: loc.source,
         sales_can_see_purchases: salesPurchases, sales_can_see_expenses: salesExpenses,
         users: rows.map((r, i) => ({
@@ -87,7 +90,7 @@ export default function RegisterBusiness() {
       setMsg({ ok: true, text: same
         ? `${res.business_name} was registered under the same Owner (${res.users[0] ? res.users[0].full_name : ''}). ${res.status === 'activated' ? 'The Owner will see it in their app, in the business switcher, the next time they are online.' : 'They will see both businesses after they set up in the Smart Boda app.'}`
         : `${res.business_name} was registered with ${res.users.length} ${res.users.length === 1 ? 'person' : 'people'}. They can now set up in the Smart Boda app with their own mobile numbers.` });
-      setName(''); setType(''); setLoc(EMPTY_GPS); setRows([newRow()]); setSalesPurchases(false); setSalesExpenses(false); setChecks({}); setErrors({}); asked.current = {};
+      setName(''); setType(''); setSaleMode(''); setLoc(EMPTY_GPS); setRows([newRow()]); setSalesPurchases(false); setSalesExpenses(false); setChecks({}); setErrors({}); asked.current = {};
     } catch (err) { setMsg({ ok: false, text: errText(err, 'Could not register the business.') }); } finally { setSaving(false); }
   }
 
@@ -111,6 +114,7 @@ export default function RegisterBusiness() {
           {errors.name && <span role="alert" style={{ color: 'red' }}>{errors.name}</span>}
         </label>
         <BusinessTypeSelect value={type} onChange={setType} error={errors.type} />
+        <SaleModeSelect value={saleMode} onChange={setSaleMode} error={errors.saleMode} />
         <h3 style={{ margin: '14px 0 6px' }}>Business location</h3>
         <GpsLocationField value={loc} error={errors.location} onChange={setLoc} />
         <div className="muted" style={{ marginBottom: 8 }}>Number of users: <b>{rows.length}</b> (there is no limit)</div>

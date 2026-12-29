@@ -19,6 +19,7 @@ import { CorrectRecordScreen, VoidRecordScreen } from '../screens/business/Corre
 import { YesterdayNetProfitScreen, DailyTradeSummaryScreen, BusinessFinancialPerformanceScreen, BusinessFinancialHistoryScreen, BusinessTransactionsScreen } from '../screens/business/OwnerReportsScreens';
 import { StatementSetupScreen, StatementPreviewScreen, StatementListScreen } from '../screens/business/StatementScreens';
 import { BusinessSwitcherScreen, AllBusinessesScreen } from '../screens/business/BusinessSwitcherScreens';
+import TeamScreen from '../screens/business/TeamScreen';      // RELEASE 5.5 build 2
 import NotificationsScreen from '../screens/business/NotificationsScreen';      // RELEASE 4.4: the bell
 import canteenScreens from './canteenScreens';      // RELEASE 5.0: School Canteen / Tuck Shop screens (guarded inside)
 import chamaScreens from './chamaScreens';      // SMART CABZ: group screens for a business user who is in a group
@@ -49,6 +50,7 @@ export const BUSINESS_ROUTES = {
   DailyTradeSummary: DailyTradeSummaryScreen, YesterdayNetProfit: YesterdayNetProfitScreen, BusinessFinancialPerformance: BusinessFinancialPerformanceScreen, BusinessFinancialHistory: BusinessFinancialHistoryScreen,
   BusinessTransactions: BusinessTransactionsScreen,
   StatementSetup: StatementSetupScreen, StatementPreview: StatementPreviewScreen, StatementList: StatementListScreen, Notifications: NotificationsScreen,
+  BusinessTeam: TeamScreen,
   BusinessSwitcher: BusinessSwitcherScreen, AllBusinesses: AllBusinessesScreen,          // MULTIPLE BUSINESSES (Owner only, guarded)
 };
 

@@ -15,8 +15,9 @@
 from datetime import datetime, timezone, timedelta, date
 from decimal import Decimal
 from typing import List, Optional
+import uuid
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.auth import get_current_rider
@@ -30,6 +31,7 @@ from app.services import business_lipa_later_service as lipa_svc
 from app.routers.mobile_number import validate_mobile_number
 from app.services import business_net_profit_service as npf
 from app.services import business_daily_service as daily_svc
+from app.services import team_permissions as TP
 
 router = APIRouter(prefix="/business", tags=["business"])
 RETENTION_MONTHS = 3          # the phone keeps this month and the 3 before it; anything older is requested from the Administrator (with a fee)
@@ -276,6 +278,7 @@ def _profile(db, c) -> dict:
             "business_type_name": bt.display_name if bt else None,
             "active": c.bu.status == REGISTERED and c.biz.status != INACTIVE,
             "can_see_purchases": c.can(PURCHASE), "can_see_expenses": c.can(EXPENSE),
+            "sale_mode": c.biz.sale_mode, "permissions": (perms := TP.load(db, c.bu, c.biz.business_type_code)), "can_see_costs": TP.sees_costs(perms, c.is_owner),
             "correction_window_hours": npf.CORRECTION_WINDOW_HOURS, "server_time": _iso(_now())}
 
 
@@ -354,6 +357,47 @@ def _save(db, *rows):
     return True
 
 
+# ------------------------------------------------------------------------------------------------ Team (RELEASE 5.5 build 2)
+class TeamPermsIn(BaseModel):
+    """Only the permissions being changed are sent."""
+    model_config = ConfigDict(extra="forbid")
+    sell: Optional[bool] = None
+    receive_stock: Optional[bool] = None
+    writeoff: Optional[bool] = None
+    count_stock: Optional[bool] = None
+    view_reports: Optional[bool] = None
+    items_prices: Optional[bool] = None
+
+    def changes(self) -> dict:
+        return {k: v for k, v in self.model_dump(exclude_unset=True).items() if v is not None}
+
+
+def _member_row(db, c: Ctx, u: BusinessUser) -> dict:
+    return {"business_user_id": str(u.id), "full_name": u.full_name, "status": u.status, "permissions": TP.load(db, u, c.biz.business_type_code)}
+
+
+@router.get("/team")
+def team(rider=Depends(get_current_rider), bid: Optional[str] = Depends(business_header), db: Session = Depends(get_db)):
+    """The Owner's Team screen: every Sales/Service Person who is not switched off."""
+    c = _owner(db, rider, bid)
+    people = (db.query(BusinessUser).filter(BusinessUser.business_id == c.biz.id, BusinessUser.role != OWNER, BusinessUser.status != INACTIVE)
+              .order_by(BusinessUser.full_name).all())
+    return {"members": [_member_row(db, c, u) for u in people]}
+
+
+@router.patch("/team/{business_user_id}")
+def team_update(business_user_id: uuid.UUID, body: TeamPermsIn, rider=Depends(get_current_rider), bid: Optional[str] = Depends(business_header), db: Session = Depends(get_db)):
+    c = _owner(db, rider, bid)
+    u = db.query(BusinessUser).filter(BusinessUser.id == business_user_id, BusinessUser.business_id == c.biz.id, BusinessUser.role != OWNER, BusinessUser.status != INACTIVE).first()
+    if not u:
+        raise HTTPException(404, {"code": "NOT_FOUND", "message": "Person not found in this business."})
+    changes = body.changes()
+    if changes:
+        TP.save(db, c.biz, u, changes, c.bu.full_name)
+        db.commit()
+    return _member_row(db, c, u)
+
+
 @router.post("/sales")
 def create_sale(body: SaleIn, rider=Depends(get_current_rider), bid: Optional[str] = Depends(business_header), db: Session = Depends(get_db)):
     c = get_ctx(db, rider, bid)
@@ -365,6 +409,8 @@ def create_sale(body: SaleIn, rider=Depends(get_current_rider), bid: Optional[st
     pm = (body.payment_method or "").upper()
     if pm not in npf.METHODS or pm == "WALLET":                     # RELEASE 5.0: WALLET is only used by the canteen sale screen (POST /canteen/sales), which checks the student and the balance
         raise HTTPException(422, "Choose Cash, M-Pesa, Card or Lipa Later.")
+    if not TP.may_sell(db, c.biz, c.bu, npf.to_dt(body.trading_at) if body.trading_at else _now()):
+        raise HTTPException(403, {"code": "TILE_NOT_ALLOWED", "message": "Selling has not been allowed for you."})
     total = _items_total(body.items, allow_negative=False)           # v46 calculator: the sale amount is one positive total
     name = phone = None
     if pm == "LIPA_LATER":

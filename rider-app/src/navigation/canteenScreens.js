@@ -9,7 +9,7 @@ import { useBusinessProfile } from '../hooks/useBusiness';
 import { useCanteen } from '../hooks/useCanteen';
 import { guardCanteenRoute } from '../utils/canteenRules';
 
-import CanteenSaleScreen from '../screens/canteen/CanteenSaleScreen';
+import NewSaleScreen from '../screens/business/NewSaleScreen';      // RELEASE 5.5 build 2: one entry point for a sale
 import CanteenSaleMoreScreen from '../screens/canteen/CanteenSaleMoreScreen';
 import CanteenReceiptScreen from '../screens/canteen/CanteenReceiptScreen';
 import CanteenTopupScreen from '../screens/canteen/CanteenTopupScreen';
@@ -34,7 +34,7 @@ import CanteenApprovalsScreen from '../screens/canteen/CanteenApprovalsScreen';
 import CanteenTeamPermsScreen from '../screens/canteen/CanteenTeamPermsScreen';
 
 export const CANTEEN_ROUTES = {
-  CanteenSale: CanteenSaleScreen, CanteenSaleMore: CanteenSaleMoreScreen, CanteenReceipt: CanteenReceiptScreen, CanteenTopup: CanteenTopupScreen,
+  CanteenSale: NewSaleScreen, CanteenSaleMore: CanteenSaleMoreScreen, CanteenReceipt: CanteenReceiptScreen, CanteenTopup: CanteenTopupScreen,
   CanteenStudents: CanteenStudentsScreen, CanteenStudentForm: CanteenStudentFormScreen, CanteenPreorders: CanteenPreordersScreen, CanteenPreorderNew: CanteenPreorderNewScreen,
   CanteenReceiveStock: CanteenReceiveStockScreen, CanteenWriteoff: CanteenWriteoffScreen, CanteenStockCount: CanteenStockCountScreen,
   CanteenItemsHub: CanteenItemsHubScreen, CanteenUnits: CanteenUnitsScreen, CanteenCategories: CanteenCategoriesScreen, CanteenItems: CanteenItemsScreen, CanteenItemForm: CanteenItemFormScreen,

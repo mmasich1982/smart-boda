@@ -11,7 +11,7 @@ import { BrandBar, OfflineNote, ChoiceChips, ListRow } from '../../components/ca
 import ItemPicker from '../../components/canteen/ItemPicker';
 import { asList, parseAmount, parseQty, todayEat } from '../../utils/canteenRules';
 
-export function CanteenReceiveStockScreen({ navigation }) {
+export function CanteenReceiveStockScreen({ navigation, tabs = null }) {
   const { t } = useCT();
   const c = useCanteen();
   const [supplier, setSupplier] = useState(null);
@@ -41,6 +41,7 @@ export function CanteenReceiveStockScreen({ navigation }) {
     <Screen>
       <BackLink onPress={() => navigation.navigate('BusinessHome')} label={`← ${t('common.home')}`} />
       <BrandBar level={c.outlet && c.outlet.level} title={t('stock.receive_title')} sub={c.outlet ? c.outlet.name : ''} />
+      {tabs}
       <OfflineNote online={c.online} t={t} onlineOnly />
       {done ? <Banner tone="green" text={t('stock.received')} /> : null}
       {sup.data && sup.data.length ? <ChoiceChips label={t('stock.supplier')} value={supplier} onChange={setSupplier} options={[{ key: null, label: t('common.none') }].concat(sup.data.map((x) => ({ key: x.id, label: x.name })))} /> : null}

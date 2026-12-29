@@ -15,8 +15,9 @@ from sqlalchemy.orm import Session
 from app.auth import get_current_rider, require_admin
 from app.database import get_db
 from app.models import canteen as M
-from app.models.business import Business, BusinessUser, INACTIVE
+from app.models.business import Business, BusinessUser, BusinessUserPermission, INACTIVE
 from app.routers.business_ops import get_ctx, business_header
+from app.services import team_permissions as TP
 from app.services import canteen_core as K, canteen_rules as R, canteen_catalog as C, canteen_sales as CS, canteen_wallet as W, canteen_stock as S, canteen_reports as RP, canteen_parent as P
 
 CANTEEN_TYPE = "school_canteen"
@@ -209,6 +210,18 @@ def _uid(v):
     return v
 
 
+def _sees_costs(s: "Scope") -> bool:
+    """RELEASE 5.5 build 2: buying prices go only to the Owner, the Administrator and a Sales/Service Person who holds a stock permission."""
+    if s.bu is None:
+        return True
+    return TP.sees_costs(TP.load(s.db, s.bu, s.biz.business_type_code), s.actor.is_owner)
+
+
+def _need_sell(s: "Scope", when=None):
+    if s.bu is not None and not TP.may_sell(s.db, s.biz, s.bu, when):
+        raise K.CanteenError("CANTEEN_NOT_ALLOWED", "Selling has not been allowed for you.", 403)
+
+
 def build(prefix: str, scope_dep, admin: bool, tag: str) -> APIRouter:
     r = APIRouter(prefix=prefix, tags=[tag])
     D = Depends(scope_dep)
@@ -242,7 +255,9 @@ def build(prefix: str, scope_dep, admin: bool, tag: str) -> APIRouter:
     def perms_list(s: Scope = D):
         people = s.db.query(BusinessUser).filter_by(business_id=s.bid).all()
         rows = {str(p.business_user_id): p for p in s.db.query(M.CanteenUserPerm).filter_by(business_id=s.bid).all()}
-        return [{"business_user_id": str(u.id), "full_name": u.full_name, "role": u.role, **K.Perm(u.role == K.OWNER, rows.get(str(u.id))).as_dict()} for u in people]
+        team = {str(p.business_user_id): p for p in s.db.query(BusinessUserPermission).filter_by(business_id=s.bid).all()}
+        return [{"business_user_id": str(u.id), "full_name": u.full_name, "role": u.role,
+                 **K.Perm(u.role == K.OWNER, rows.get(str(u.id)), team[str(u.id)].sell if str(u.id) in team else True).as_dict()} for u in people]
 
     @r.put("/user-perms/{business_user_id}")
     def perms_put(business_user_id: str, body: dict, s: Scope = D):
@@ -278,7 +293,10 @@ def build(prefix: str, scope_dep, admin: bool, tag: str) -> APIRouter:
 
     @r.get("/items/{item_id}")
     def item_get(item_id: str, s: Scope = D):
-        return C.item_detail(s.db, s.bid, item_id)
+        out = C.item_detail(s.db, s.bid, item_id)
+        if not _sees_costs(s):
+            out.pop("supplier_prices", None)
+        return out
 
     @r.patch("/items/{item_id}")
     def item_patch(item_id: str, body: dict, s: Scope = D):
@@ -353,7 +371,8 @@ def build(prefix: str, scope_dep, admin: bool, tag: str) -> APIRouter:
     # ----------------------------------------------------------------------------- stock (read; counts and opening stock)
     @r.get("/stock/levels")
     def stock_levels(outlet_id: Optional[str] = None, s: Scope = D):
-        return RP.run(s.db, s.bid, "stock-levels", outlet_id)
+        out = RP.run(s.db, s.bid, "stock-levels", outlet_id)
+        return out if _sees_costs(s) else TP.without_costs(out)
 
     @r.post("/stock/counts")
     def count_create(body: CountBody, s: Scope = D):
@@ -373,8 +392,9 @@ def build(prefix: str, scope_dep, admin: bool, tag: str) -> APIRouter:
         c = s.db.query(M.CanteenStockCount).filter_by(id=count_id, business_id=s.bid).first()
         if not c:
             raise K.CanteenError("NOT_FOUND", "Count not found.", 404)
+        costs = _sees_costs(s)
         return {"id": str(c.id), "status": c.status, "opening_stock": c.opening_stock, "outlet_id": str(c.outlet_id),
-                "lines": [{"item_id": str(l.item_id), "counted_qty": float(l.counted_qty) if l.counted_qty is not None else None, "unit_cost": float(l.unit_cost) if l.unit_cost is not None else None}
+                "lines": [{"item_id": str(l.item_id), "counted_qty": float(l.counted_qty) if l.counted_qty is not None else None, "unit_cost": float(l.unit_cost) if costs and l.unit_cost is not None else None}
                           for l in s.db.query(M.CanteenStockCountLine).filter_by(count_id=c.id).all()]}
 
     @r.put("/stock/counts/{count_id}/lines")
@@ -402,7 +422,11 @@ def build(prefix: str, scope_dep, admin: bool, tag: str) -> APIRouter:
     def report(name: str, outlet_id: Optional[str] = None, frm: Optional[date] = Query(None, alias="from"), to: Optional[date] = None, student_id: Optional[str] = None, s: Scope = D):
         if s.bu is not None:
             K.perm_of(s.db, s.bu).need("can_view_reports")
-        return RP.run(s.db, s.bid, name, outlet_id, frm, to, student_id)
+        costs = _sees_costs(s)
+        if not costs and name in TP.COST_REPORTS:
+            raise K.CanteenError("CANTEEN_NOT_ALLOWED", "This report shows buying prices, which have not been allowed for you.", 403)
+        out = RP.run(s.db, s.bid, name, outlet_id, frm, to, student_id)
+        return out if costs else TP.without_costs(out)
 
     if admin:
         @r.post("/wallet/opening-balance")
@@ -428,6 +452,7 @@ def build(prefix: str, scope_dep, admin: bool, tag: str) -> APIRouter:
             raise K.CanteenError("BUSINESS_MISMATCH", "This record was made for a different business and was not saved.")
         d = body.model_dump()
         d["lines"] = [l for l in d["lines"]]
+        _need_sell(s, body.trading_at)
         return CS.create_sale(s.db, s.bid, s.bu, d, s.actor)
 
     @r.post("/sales/{client_id}/void")
@@ -457,8 +482,9 @@ def build(prefix: str, scope_dep, admin: bool, tag: str) -> APIRouter:
             q = q.filter(M.CanteenSale.outlet_id == outlet_id)
         if not s.actor.is_owner:
             q = q.filter(M.CanteenSale.user_id == s.bu.id)
+        costs = _sees_costs(s)
         return [{"id": str(c.id), "client_id": c.client_id, "receipt_no": c.receipt_no, "at": c.trading_at.isoformat(), "total": float(c.total), "payment_method": c.payment_method, "status": c.status,
-                 "items": c.items} for c in q.order_by(M.CanteenSale.trading_at.desc()).limit(200).all()]
+                 "items": c.items if costs else [{k: v for k, v in (i or {}).items() if k != "unit_cost"} for i in c.items]} for c in q.order_by(M.CanteenSale.trading_at.desc()).limit(200).all()]
 
     @r.post("/wallet/topup")
     def topup(body: TopupBody, s: Scope = D):
@@ -510,6 +536,7 @@ def build(prefix: str, scope_dep, admin: bool, tag: str) -> APIRouter:
 
     @r.post("/preorders")
     def preorder(body: PreorderBody, s: Scope = D):
+        _need_sell(s)
         return CS.create_preorder(s.db, s.bid, s.bu, body.model_dump(), s.actor)
 
     @r.get("/preorders")
@@ -527,6 +554,7 @@ def build(prefix: str, scope_dep, admin: bool, tag: str) -> APIRouter:
 
     @r.post("/preorders/{preorder_id}/collect")
     def preorder_collect(preorder_id: str, s: Scope = D):
+        _need_sell(s)
         return CS.collect_preorder(s.db, s.bid, s.bu, preorder_id, s.actor)
 
     @r.post("/preorders/{preorder_id}/cancel")

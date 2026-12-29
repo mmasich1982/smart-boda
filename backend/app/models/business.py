@@ -42,6 +42,8 @@ class Business(Base):
     sales_can_see_purchases = Column(Boolean, nullable=False, default=False)            # default for every Sales/Service Person
     sales_can_see_expenses = Column(Boolean, nullable=False, default=False)
     status = Column(String(20), nullable=False, default=PENDING_SETUP)
+    # RELEASE 5.5 build 2: how New Sale / Service and Purchases are captured: 'CALCULATOR', 'ITEMS' (the Stock / Items grid) or 'BOTH'. Chosen by the Administrator at registration.
+    sale_mode = Column(String(12), nullable=False, default="CALCULATOR", server_default="CALCULATOR")
     perm_changed_at = Column(DateTime(timezone=True))                                   # when the business tile defaults last changed (offline-created records stay valid)
     # The business LOCATION is its GPS position, captured by the Administrator at registration (migration 004) and shown on the Businesses Map.
     # county_id / sub_county_id / ward_id are the OLD way (County, Sub-county, Ward). They are kept, untouched, so every business registered
@@ -96,3 +98,19 @@ class BusinessUser(Base):
         CheckConstraint("status IN ('awaiting_registration','registered','inactive')", name="ck_business_user_status"),
         CheckConstraint("phone_key ~ '^[0-9]{9}$'", name="ck_business_user_key"),
     )
+
+
+class BusinessUserPermission(Base):
+    """RELEASE 5.5 build 2: the Team permissions of one Sales/Service Person (see services/team_permissions.py). No row = may sell, nothing else. The Owner never has a row."""
+    __tablename__ = "business_user_permission"
+    business_user_id = Column(UUID(as_uuid=True), ForeignKey("business_user.id", ondelete="CASCADE"), primary_key=True)
+    business_id = Column(UUID(as_uuid=True), ForeignKey("business.id", ondelete="CASCADE"), nullable=False, index=True)
+    sell = Column(Boolean, nullable=False, default=True, server_default=text("true"))
+    receive_stock = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    writeoff = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    count_stock = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    view_reports = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    items_prices = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    sell_changed_at = Column(DateTime(timezone=True))
+    changed_by = Column(String(80))
+    changed_at = Column(DateTime(timezone=True))

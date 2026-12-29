@@ -71,6 +71,7 @@ export default function CanteenTeamPermsScreen({ navigation }) {
       <Title>{t('home.perms')}</Title>
       <Sub>{t('perm.sub')}</Sub>
       <OfflineNote online={c.online} t={t} onlineOnly />
+      <Btn label="Items and prices, and other business permissions" kind="ghost" onPress={() => navigation.navigate('BusinessTeam')} />
       <LoadState loading={res.loading && c.online} error={res.error} t={t} onRetry={res.reload} hasData={!!res.data} empty={res.data && !people.length} emptyText={t('perm.none')}>
         {people.map((p) => <PersonCard key={p.business_user_id || p.id} p={p} outlets={c.outlets} c={c} t={t} onSaved={res.reload} />)}
       </LoadState>

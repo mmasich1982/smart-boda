@@ -16,6 +16,7 @@ export function businessFields(profiles) {
   return {
     role: p.role, business_id: norm(p.business_id), business_name: p.business_name, business_type_code: p.business_type_code || null, business_type_name: p.business_type_name || null,
     business_user_id: p.business_user_id, can_see_purchases: !!p.can_see_purchases, can_see_expenses: !!p.can_see_expenses,
+    sale_mode: p.sale_mode || null, permissions: p.permissions || null,
     business_profiles: list,
   };
 }
@@ -31,6 +32,7 @@ export function profileFromStatus(st) {
     business_user_id: st.business_user_id || st.rider_id, role: st.role, full_name: st.full_name, business_id: st.business_id, business_name: st.business_name,
     business_type_code: st.business_type_code || null, business_type_name: st.business_type_name || null, active: true,
     can_see_purchases: !!st.can_see_purchases, can_see_expenses: !!st.can_see_expenses,
+    ...(st.sale_mode ? { sale_mode: st.sale_mode } : {}), ...(st.permissions ? { permissions: st.permissions } : {}),
   };
 }
 
@@ -57,7 +59,7 @@ export function healStatus(st, answer) {
   if (answer.vehicle_type && answer.vehicle_type !== st.vehicle_type) set({ vehicle_type: answer.vehicle_type });
   if (answer.user_type === 'business' && Array.isArray(answer.businesses) && answer.businesses.length) {
     const f = businessFields(answer.businesses);
-    if (['role', 'business_id', 'can_see_purchases', 'can_see_expenses'].some((k) => st[k] !== f[k])) set(f);
+    if (['role', 'business_id', 'can_see_purchases', 'can_see_expenses', 'sale_mode', 'permissions'].some((k) => JSON.stringify(st[k] ?? null) !== JSON.stringify(f[k] ?? null))) set(f);
   }
   return next;
 }

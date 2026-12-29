@@ -21,4 +21,7 @@ export const businessSnapshot = (businessId, since) => api.get('/business/snapsh
 export const businessStatementRequests = (businessId) => api.get('/business/statement-requests', forBusiness(businessId)).then(data);
 /** The fees for statements older than the 3 months on the phone (set by the Administrator): [{ from, to, fee }] months back from this month. */
 export const businessStatementFees = () => api.get('/business/statement-fees').then(data);
+/** RELEASE 5.5 build 2: the Owner's Team screen (needs the internet). */
+export const businessTeam = (businessId) => api.get('/business/team', forBusiness(businessId)).then(data);
+export const businessTeamUpdate = (businessId, personId, changes) => api.patch(`/business/team/${personId}`, changes, forBusiness(businessId)).then(data);
 export { forBusiness };

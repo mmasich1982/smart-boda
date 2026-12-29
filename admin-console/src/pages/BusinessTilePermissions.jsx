@@ -8,6 +8,7 @@ import { listBusinesses, updateBusiness, updateBusinessUser } from '../api/busin
 import { useApiResource } from '../hooks/useApiResource';
 import Pagination from '../components/Pagination';
 import TriChoice, { errText } from '../components/TriChoice';
+import { TEAM_PERMISSIONS } from '../components/SaleModeSelect';
 
 const tick = (ok) => (ok ? '✅ sees it' : '🚫 hidden');
 
@@ -64,6 +65,24 @@ export default function BusinessTilePermissions() {
                 </tbody>
               </table>
             </div>
+            {sellers.length > 0 && (
+              <div style={{ overflowX: 'auto', marginTop: 12 }}>
+                <div className="muted" style={{ fontSize: 13 }}>Team permissions. The Owner can set these too, on the Team screen in the app; the latest change wins. Buying prices are shown only to a person with Receive stock, Write-off, Count stock, or Items and prices.</div>
+                <table>
+                  <thead><tr><th>Person</th>{TEAM_PERMISSIONS.map(([key, text]) => <th key={key}>{text}</th>)}</tr></thead>
+                  <tbody>
+                    {sellers.map((u) => (
+                      <tr key={u.id}>
+                        <td>{u.full_name}</td>
+                        {TEAM_PERMISSIONS.map(([key, text]) => (
+                          <td key={key} style={{ textAlign: 'center' }}>
+                            <input type="checkbox" aria-label={`${u.full_name} ${text}`} checked={!!u.permissions?.[key]}
+                              onChange={(e) => save(() => updateBusinessUser(b.id, u.id, { permissions: { [key]: e.target.checked } }), `${u.full_name}: ${text} ${e.target.checked ? 'allowed' : 'switched off'}.`)} />
+                          </td>))}
+                      </tr>))}
+                  </tbody>
+                </table>
+              </div>)}
           </div>);
       })}
       {res.loading && <p className="muted">Loading…</p>}

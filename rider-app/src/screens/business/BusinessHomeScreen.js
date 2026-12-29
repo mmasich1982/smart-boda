@@ -132,7 +132,7 @@ export default function BusinessHomeScreen({ navigation }) {
         <>
           <Section>My Business</Section>
           <Card>
-            {[['📊 My Daily Trade Summary', 'DailyTradeSummary'], ['📜 My Business Financial History and Statements', 'BusinessFinancialHistory'], ...(multi ? [['🏢 All my businesses', 'AllBusinesses']] : [])].map(([label, route]) => (
+            {[['📊 My Daily Trade Summary', 'DailyTradeSummary'], ['📜 My Business Financial History and Statements', 'BusinessFinancialHistory'], ['👥 My Team', 'BusinessTeam'], ...(multi ? [['🏢 All my businesses', 'AllBusinesses']] : [])].map(([label, route]) => (
               <TouchableOpacity key={route} onPress={() => go(route)} style={{ paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: C.line }} accessibilityRole="button">
                 <Text style={{ fontSize: 15, fontWeight: '700', color: C.ink }}>{label}</Text>
               </TouchableOpacity>

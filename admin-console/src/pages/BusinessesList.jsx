@@ -14,6 +14,7 @@ import MaskedPhone from '../components/MaskedPhone';
 import Pagination from '../components/Pagination';
 import TriChoice, { errText } from '../components/TriChoice';
 import BusinessTypeSelect from '../components/BusinessTypeSelect';
+import SaleModeSelect from '../components/SaleModeSelect';
 import GpsLocationField, { EMPTY_GPS, hasGps } from '../components/GpsLocationField';
 import { formatCoords, mapsUrl } from '../utils/gps';
 import BusinessPerformance from '../components/BusinessPerformance';
@@ -79,7 +80,7 @@ export default function BusinessesList() {
               <span className="muted" style={{ fontSize: 13 }} data-testid={`place-${b.id}`}>{b.has_gps ? <>📍 {formatCoords(b.latitude, b.longitude)} · <a href={mapsUrl(b.latitude, b.longitude)} target="_blank" rel="noopener noreferrer">map</a></> : b.ward || b.county ? `📍 ${[b.ward, b.sub_county, b.county].filter(Boolean).join(', ')} · GPS not captured` : '📍 GPS location not captured'}</span>
               <span style={{ marginLeft: 'auto', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 <button className="secondary" onClick={() => setRename({ id: b.id, name: b.business_name })}>Rename</button>
-                <button className="secondary" onClick={() => setPlace({ bid: b.id, business_type_code: b.business_type_code || '', gps: b.has_gps ? { latitude: b.latitude, longitude: b.longitude, accuracy: b.location_accuracy_m, source: b.location_source } : EMPTY_GPS })}>Edit type and location</button>
+                <button className="secondary" onClick={() => setPlace({ bid: b.id, sale_mode: b.sale_mode || 'CALCULATOR', business_type_code: b.business_type_code || '', gps: b.has_gps ? { latitude: b.latitude, longitude: b.longitude, accuracy: b.location_accuracy_m, source: b.location_source } : EMPTY_GPS })}>Edit type and location</button>
                 <button className="secondary" onClick={() => setAdd({ bid: b.id, full_name: '', mobile_number: '', can_see_purchases: null, can_see_expenses: null })} disabled={b.status === 'inactive'}>+ Add person</button>
                 {b.status === 'inactive'
                   ? <button className="secondary" onClick={() => run(() => reactivateBusiness(b.id), `${b.business_name} is switched on again.`)}>Switch business on</button>
@@ -98,9 +99,10 @@ export default function BusinessesList() {
               <div className="card" style={{ marginTop: 10 }}>
                 <h4 style={{ marginTop: 0 }}>Business type and location of {b.business_name}</h4>
                 <BusinessTypeSelect value={place.business_type_code} onChange={(c) => setPlace({ ...place, business_type_code: c })} />
+                <SaleModeSelect label="Sale mode" value={place.sale_mode} onChange={(m) => setPlace({ ...place, sale_mode: m })} />
                 <GpsLocationField value={place.gps} auto={false} onChange={(g) => setPlace({ ...place, gps: g })} />
                 <button className="primary" disabled={!place.business_type_code || !hasGps(place.gps)}
-                  onClick={() => run(() => updateBusiness(b.id, { business_type_code: place.business_type_code, latitude: place.gps.latitude, longitude: place.gps.longitude, location_accuracy_m: place.gps.source === 'gps' ? place.gps.accuracy : null, location_source: place.gps.source }), 'Business type and location saved.', () => setPlace(null))}>Save</button>{' '}
+                  onClick={() => run(() => updateBusiness(b.id, { sale_mode: place.sale_mode, business_type_code: place.business_type_code, latitude: place.gps.latitude, longitude: place.gps.longitude, location_accuracy_m: place.gps.source === 'gps' ? place.gps.accuracy : null, location_source: place.gps.source }), 'Business type and location saved.', () => setPlace(null))}>Save</button>{' '}
                 <button className="secondary" onClick={() => setPlace(null)}>Cancel</button>
               </div>)}
 
