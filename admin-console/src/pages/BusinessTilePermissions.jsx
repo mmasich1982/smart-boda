@@ -57,7 +57,7 @@ export default function BusinessTilePermissions() {
                     <tr key={u.id}>
                       <td>{u.full_name}{u.status === 'inactive' ? ' (switched off)' : ''}</td>
                       <td><TriChoice label={`${u.full_name} purchases tile`} value={u.can_see_purchases} onChange={(v) => save(() => updateBusinessUser(b.id, u.id, { can_see_purchases: v }), `${u.full_name}: Purchases tile saved.`)} /></td>
-                      <td>{tick(u.purchases_allowed)}</td>
+                      <td>{tick(u.purchases_allowed)}{!u.purchases_allowed && u.role !== 'OWNER' && !u.can_see_costs ? <small> needs a stock permission</small> : null}</td>
                       <td><TriChoice label={`${u.full_name} expenses tile`} value={u.can_see_expenses} onChange={(v) => save(() => updateBusinessUser(b.id, u.id, { can_see_expenses: v }), `${u.full_name}: Expenses tile saved.`)} /></td>
                       <td>{tick(u.expenses_allowed)}</td>
                     </tr>))}

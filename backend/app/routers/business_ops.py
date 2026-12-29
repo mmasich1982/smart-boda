@@ -32,6 +32,7 @@ from app.routers.mobile_number import validate_mobile_number
 from app.services import business_net_profit_service as npf
 from app.services import business_daily_service as daily_svc
 from app.services import team_permissions as TP
+from app.models.business import BusinessUserPermission
 
 router = APIRouter(prefix="/business", tags=["business"])
 RETENTION_MONTHS = 3          # the phone keeps this month and the 3 before it; anything older is requested from the Administrator (with a fee)
@@ -39,8 +40,10 @@ RETENTION_MONTHS = 3          # the phone keeps this month and the 3 before it; 
 
 # ----------------------------------------------------------------------------------------------- who is calling
 class Ctx:
-    def __init__(self, bu, biz):
+    def __init__(self, bu, biz, stock=False, stock_changed_at=None):
         self.bu, self.biz = bu, biz
+        self.stock = stock                          # holds at least one stock permission (the Owner always)
+        self.stock_changed_at = stock_changed_at    # when this person's Team permissions were last changed
 
     @property
     def is_owner(self):
@@ -52,13 +55,14 @@ class Ctx:
             return True
         own, default = ((self.bu.can_see_purchases, self.biz.sales_can_see_purchases) if kind == PURCHASE
                         else (self.bu.can_see_expenses, self.biz.sales_can_see_expenses))
-        return bool(default if own is None else own)
+        allowed = bool(default if own is None else own)
+        return allowed and self.stock if kind == PURCHASE else allowed      # purchases show buying prices: a stock permission is needed too
 
     def was_allowed_at(self, kind, when):
         """An offline person saved a purchase / expense while the tile was on; the server accepts it if the permission only changed after."""
         if self.can(kind):
             return True
-        ch = [t for t in (self.bu.perm_changed_at, self.biz.perm_changed_at) if t]
+        ch = [t for t in (self.bu.perm_changed_at, self.biz.perm_changed_at, self.stock_changed_at if kind == PURCHASE else None) if t]
         return bool(ch) and npf.to_dt(when) < max(ch)
 
 
@@ -93,7 +97,10 @@ def get_ctx(db, rider, business_id=None, allow_off=False) -> Ctx:
     bu, biz = row
     if not allow_off and (bu.status == INACTIVE or biz.status == INACTIVE or bu.status != REGISTERED):
         raise HTTPException(403, {"code": "ACCOUNT_INACTIVE", "message": "This account has been switched off by the Administrator."})
-    return Ctx(bu, biz)
+    if bu.role == OWNER:
+        return Ctx(bu, biz, stock=True)
+    row = db.query(BusinessUserPermission).filter_by(business_user_id=bu.id).first()
+    return Ctx(bu, biz, stock=TP.sees_costs(TP.load(db, bu, biz.business_type_code)), stock_changed_at=row.changed_at if row else None)
 
 
 def _owner(db, rider, business_id=None) -> Ctx:
@@ -131,6 +138,9 @@ def _clock(t):
 class Item(BaseModel):
     label: str = Field(default="", max_length=60)
     amount: float
+    item_id: Optional[str] = Field(default=None, max_length=64)    # a Stock / Items line also says which item, how many and at what price
+    qty: Optional[float] = Field(default=None, gt=0, le=1_000_000)
+    price: Optional[float] = Field(default=None, ge=0, le=100_000_000)
 
     @field_validator("amount")
     @classmethod
@@ -425,7 +435,7 @@ def create_sale(body: SaleIn, rider=Depends(get_current_rider), bid: Optional[st
         if body.due_date <= _now().astimezone(npf.EAT).date():
             raise HTTPException(422, "Due date must be after today.")                     # same rule as the rider app
     when = _clock(body.trading_at)
-    sale = BusinessSale(business_id=c.biz.id, user_id=c.bu.id, client_id=body.client_id, items=[i.model_dump() for i in body.items], total=total,
+    sale = BusinessSale(business_id=c.biz.id, user_id=c.bu.id, client_id=body.client_id, items=[i.model_dump(exclude_none=True) for i in body.items], total=total,
                         payment_method=pm, trading_at=when)
     try:
         db.add(sale)
@@ -468,7 +478,7 @@ def create_purchase(body: PurchaseIn, rider=Depends(get_current_rider), bid: Opt
             raise HTTPException(422, "Enter the payment due date.")
         if body.due_date <= _now().astimezone(npf.EAT).date():
             raise HTTPException(422, "Due date must be after today.")
-    rec = BusinessPurchase(business_id=c.biz.id, user_id=c.bu.id, client_id=body.client_id, items=[i.model_dump() for i in body.items], total=total,
+    rec = BusinessPurchase(business_id=c.biz.id, user_id=c.bu.id, client_id=body.client_id, items=[i.model_dump(exclude_none=True) for i in body.items], total=total,
                            payment_method=pm, trading_at=when)
     try:
         db.add(rec)
@@ -555,7 +565,7 @@ def correct_record(record_client_id: str, body: CorrectIn, rider=Depends(get_cur
     else:
         if body.items is not None:
             r.total = _items_total(body.items, allow_negative=False)
-            r.items = [i.model_dump() for i in body.items]
+            r.items = [i.model_dump(exclude_none=True) for i in body.items]
         if body.payment_method is not None:
             pm = body.payment_method.upper()
             if pm not in npf.METHODS or pm == "WALLET":

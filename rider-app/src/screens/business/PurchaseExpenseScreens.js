@@ -14,6 +14,7 @@ import { EXPENSE_TYPES } from '../../utils/businessLists';
 import BizCalculator from './BizCalculator';
 import useSaleModeTabs from '../../components/SaleModeTabs';
 import { mayReceiveStock } from '../../utils/saleModes';
+import ItemPurchase from './stock/ItemPurchase';
 import store, { BusinessRuleError } from '../../offline/businessRepository';
 import { useBizDraft, useBusinessProfile } from '../../hooks/useBusiness';
 import useShortcuts, { useReportTiles } from '../../hooks/useShortcuts';
@@ -54,13 +55,13 @@ export function RecordPurchaseScreen({ navigation }) {
     const { CanteenReceiveStockScreen } = require('../canteen/CanteenStockScreens');
     return <CanteenReceiveStockScreen navigation={navigation} tabs={bar} />;
   }
+  if (!canteen && mayReceiveStock(profile)) return <ItemPurchase navigation={navigation} tabs={bar} profile={profile} />;
   return (
     <Screen>
       <BackLink label="← Purchases" onPress={() => navigation.navigate('BusinessPurchases')} />
       <Title>Record Purchase</Title>
       {bar}
-      <Empty>{canteen ? 'Receiving stock has not been allowed for you. Please ask the Business Owner.'
-        : 'Your item list is not ready yet. Stock / Items purchases for your business type come in the next update.'}</Empty>
+      <Empty>Receiving stock has not been allowed for you. Please ask the Business Owner.</Empty>
     </Screen>
   );
 }

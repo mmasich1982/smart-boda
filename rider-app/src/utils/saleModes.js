@@ -1,4 +1,4 @@
-//rider-app/src/utils/saleModes.js
+// rider-app/src/utils/saleModes.js
 // SMART BIZNA RELEASE 5.5 build 2: the sale mode (chosen by the Administrator) and the Team permission "Sell". Pure functions: no React Native, no storage.
 // 'CALCULATOR' | 'ITEMS' (the Stock / Items grid and cart) | 'BOTH'. In 'BOTH' each tab saves its own separate sale or purchase. "Stock / Items" comes first.
 export const TAB_ITEMS = { key: 'ITEMS', label: 'Stock / Items' };
@@ -14,11 +14,22 @@ export function saleTabs(profile) {
   return mode === 'BOTH' ? [TAB_ITEMS, TAB_CALC] : mode === 'ITEMS' ? [TAB_ITEMS] : [TAB_CALC];
 }
 
-/** The tab to open first. Until the item list of other business types arrives (step 2), a 'BOTH' business that is not a canteen opens on the Calculator. */
-export const firstTab = (profile) => (saleModeOf(profile) === 'BOTH' && !isCanteen(profile) ? 'CALC' : saleTabs(profile)[0].key);
+/** The tab to open first. A 'BOTH' business that is not a canteen opens on the Calculator until this phone has items; after that Stock / Items opens first. */
+export const firstTab = (profile, hasItems = false) => (saleModeOf(profile) === 'BOTH' && !isCanteen(profile) && !hasItems ? 'CALC' : saleTabs(profile)[0].key);
 
 /** The Owner always may sell; a Sales/Service Person unless "Sell" was taken away on the Team screen. */
 export const maySell = (p) => !p || p.role === 'OWNER' || !p.permissions || p.permissions.sell !== false;
+
+/** One Team permission: the Owner holds them all. */
+export const mayDo = (p, permission) => !!p && p.active !== false && (p.role === 'OWNER' || !!(p.permissions && p.permissions[permission]));
+
+/** Buying prices are for the Owner and for people with a stock permission. */
+export const STOCK_PERMISSIONS = ['receive_stock', 'writeoff', 'count_stock', 'items_prices'];
+export const seesCosts = (p) => STOCK_PERMISSIONS.some((x) => mayDo(p, x));
+
+/** The Items & Stock screens: other business types with item selling (a canteen keeps its own screens), for people who handle stock. */
+export const hasItemList = (p) => !!p && !isCanteen(p) && saleModeOf(p) !== 'CALCULATOR';
+export const mayOpenItems = (p) => hasItemList(p) && seesCosts(p);
 
 /** Who may take stock in (the Stock / Items tab of Purchases). */
 export const mayReceiveStock = (p) => !!p && (p.role === 'OWNER' || !!(p.permissions && p.permissions.receive_stock));

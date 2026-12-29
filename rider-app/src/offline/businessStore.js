@@ -19,7 +19,8 @@
 //   payment  {client_id, sale_client_id, amount, pay_type, notes, received_by, trading_at}   (Lipa Later: the business's own server tables, the rider's rules)
 //   supplierPayment {client_id, purchase_client_id, amount, pay_type, notes, received_by (= who paid the supplier), trading_at}
 import { KENYA_MSISDN, cleanMobile } from '../utils/setupProfileLogic';
-import { maySell } from '../utils/saleModes';
+import { maySell, mayReceiveStock, mayDo, seesCosts } from '../utils/saleModes';
+import * as S from './stockEngine';
 import * as R from './businessReportUtils';
 import * as D from './businessDaily';
 
@@ -30,6 +31,7 @@ const DATA_KEY = 'biz_data_v1';
 const PROFILE_KEY = 'biz_profile_v1';
 const STMT_KEY = 'biz_statements_v1';
 const REQ_KEY = 'biz_statement_requests_v1';
+const STOCK_KEY = 'biz_stock_v1';          // RELEASE 5.5 build 2: the items and their quantities, on this phone
 const KINDS = { SALE: 'sales', PURCHASE: 'purchases', EXPENSE: 'expenses' };
 export const VOID_REASONS = ['Entered by mistake', 'Wrong amount', 'Customer cancelled', 'Duplicate', 'Other'];   // prototype v46 list
 
@@ -133,13 +135,70 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
     return out;
   }
 
+  // ---------------------------------------------------------------------------------------------- stock (items, quantities, the blocking rule)
+  const getStock = async () => ({ ...S.emptyStock(), ...(await read(K(STOCK_KEY), S.emptyStock())) });
+  const saveStock = (st) => write(K(STOCK_KEY), st);
+  // one stock change at a time, so two quick taps can never both sell the last item
+  let turn = Promise.resolve();
+  const oneAtATime = (fn) => { const run = turn.then(fn, fn); turn = run.then(() => {}, () => {}); return run; };
+  const asRule = (fn) => { try { return fn(); } catch (e) { if (e instanceof S.StockError) rule(e.code, e.message); throw e; } };
+  const metaFor = (me) => ({ at: new Date(now()).toISOString(), by: me, newId: () => rid('stk') });
+  const may = (p, permission) => { if (!mayDo(p, permission)) rule('TILE_NOT_ALLOWED', 'The Business Owner has not allowed this for you.'); };
+
+  /** The items this person may see. Buying prices are left out for a person with no stock permission. */
+  async function listItems({ includeRemoved = false } = {}) {
+    const p = await getProfile();
+    if (!p || p.active === false) return [];
+    const st = await getStock();
+    return Object.values(st.items).filter((i) => includeRemoved || i.active).map((i) => S.itemView(i, seesCosts(p))).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  async function itemHistory(itemId) {
+    const p = await getProfile();
+    if (!p || !seesCosts(p)) return [];
+    return (await getStock()).moves.filter((m) => m.item_id === itemId).reverse();
+  }
+
+  /** One change to the stock: `permission` is what the person needs, `fn` does it through the stock engine. Nothing is saved if it is refused. */
+  const stockChange = (permission, fn) => oneAtATime(async () => {
+    const { p, me } = await ctx();
+    may(p, permission);
+    const st = await getStock();
+    const out = asRule(() => fn(st, metaFor(me), p));
+    await saveStock(st);
+    return S.itemView(out, seesCosts(p));
+  });
+
+  /** A new item. An opening quantity (and buying price) may be given by a person who may also receive stock. */
+  const addItem = (input, opening) => stockChange('items_prices', (st, meta, p) => {
+    const item = S.addItem(st, input, meta);
+    if (opening && opening.qty !== '' && opening.qty !== undefined && opening.qty !== null && Number(opening.qty) !== 0) {
+      may(p, 'receive_stock');
+      S.receive(st, item.id, { qty: opening.qty, cost: opening.cost, expiry: input.expiry, type: 'OPENING' }, meta);
+    }
+    return st.items[item.id];
+  });
+  const updateItem = (id, changes) => stockChange('items_prices', (st, meta) => S.updateItem(st, id, changes, meta));
+  const receiveStock = (id, input) => stockChange('receive_stock', (st, meta) => S.receive(st, id, { ...input, type: 'RECEIVE', ref: null }, meta));
+  const writeOffStock = (id, input) => stockChange('writeoff', (st, meta) => S.writeOff(st, id, input, meta));
+  // counts: the Owner approves them. Until stock is synced between phones (step 3) a count made on another phone could not be approved, so only the Owner counts.
+  const countStock = (id, input) => stockChange('count_stock', (st, meta, p) => {
+    if (!isOwner(p)) rule('OWNER_ONLY', 'Stock counts by the team come with the next update, when the Owner can approve them. Please ask the Business Owner.');
+    return S.count(st, id, input, meta);
+  });
+
   // ---------------------------------------------------------------------------------------------- recording
   const cleanItems = (items) => (items || []).map((i) => ({ label: String(i.label || '').slice(0, 60), amount: Math.round(Number(i.amount) * 100) / 100 }));
+  const hasItemLines = (items) => (items || []).some((i) => i && i.item_id);
 
-  async function recordSale({ items, paymentMethod, customerName, customerPhone, dueDate, clientId }) {
+  /** `items` is either calculator lines [{label, amount}] or cart lines [{item_id, qty}], which are priced from the item list and taken out of stock. */
+  const recordSale = (input) => (hasItemLines(input.items) ? oneAtATime(() => saveSale(input)) : saveSale(input));
+
+  async function saveSale({ items, paymentMethod, customerName, customerPhone, dueDate, clientId }) {
     const { p, me } = await ctx();
     if (!maySell(p)) rule('TILE_NOT_ALLOWED', 'Selling has not been allowed for you.');
-    const its = cleanItems(items);
+    const stock = hasItemLines(items) ? await getStock() : null;
+    const its = stock ? asRule(() => S.saleLines(stock, items, todayStr())) : cleanItems(items);
     const total = R.money(its.reduce((s, i) => s + R.cents(i.amount), 0));
     if (!its.length || !(total > 0)) rule('NO_AMOUNT', 'Please enter the sale/service amount first.');
     const pm = String(paymentMethod || '').toUpperCase();
@@ -155,15 +214,21 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
       Object.assign(rec, { customer_name: name, customer_phone: phone, due_date: dueDate });
     }
     const d = await getData(); d.sales.push(rec); await saveData(d);
+    if (stock) { asRule(() => S.applyRecord(stock, rec.client_id, 'SALE', its, metaFor(me))); await saveStock(stock); }
     await queue('sale_service_entry', '/business/sales', { client_id: rec.client_id, items: rec.items, total, payment_method: pm, trading_at: rec.trading_at,
       customer_name: rec.customer_name, customer_phone: rec.customer_phone, due_date: rec.due_date }, 'high');
     return rec;
   }
 
-  async function recordPurchase({ items, paymentMethod, supplierName, supplierPhone, dueDate, clientId }) {
+  /** `items` is either calculator lines or cart lines [{item_id, qty, price (buying price each), expiry?}], which are added to stock. */
+  const recordPurchase = (input) => (hasItemLines(input.items) ? oneAtATime(() => savePurchase(input)) : savePurchase(input));
+
+  async function savePurchase({ items, paymentMethod, supplierName, supplierPhone, dueDate, clientId }) {
     const { p, me } = await ctx();
     if (!canSee(p, 'PURCHASE')) rule('TILE_NOT_ALLOWED', 'The Administrator has not allowed Business Purchases for you.');
-    const its = cleanItems(items);
+    const stock = hasItemLines(items) ? await getStock() : null;
+    if (stock && !mayReceiveStock(p)) rule('TILE_NOT_ALLOWED', 'Buying items into stock needs the Receive stock permission.');
+    const its = stock ? asRule(() => S.purchaseLines(stock, items)) : cleanItems(items);
     const total = R.money(its.reduce((s, i) => s + R.cents(i.amount), 0));
     if (!its.length || its.some((i) => !(i.amount > 0)) || !(total > 0)) rule('NO_AMOUNT', 'Please enter the purchase amount first.');
     const pm = String(paymentMethod || 'CASH').toUpperCase();
@@ -179,6 +244,7 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
       Object.assign(rec, { supplier_name: name, supplier_phone: phone, due_date: dueDate });
     }
     const d = await getData(); d.purchases.push(rec); await saveData(d);
+    if (stock) { asRule(() => S.applyRecord(stock, rec.client_id, 'PURCHASE', its, metaFor(me))); await saveStock(stock); }
     await queue('purchase_entry', '/business/purchases', { client_id: rec.client_id, items: its, total, payment_method: pm, trading_at: rec.trading_at,
       supplier_name: rec.supplier_name, supplier_phone: rec.supplier_phone, due_date: rec.due_date }, 'high');
     return rec;
@@ -361,9 +427,10 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
         if (!(amt > 0)) rule('NO_AMOUNT', 'Enter an amount above zero.');
         rec.details = det; rec.total = amt; rec.items = [{ label: det, amount: amt }]; Object.assign(q, { details: det, amount: amt });
       } else {
-        if (c.amount !== undefined) {
+        if (c.amount !== undefined && !(hasItemLines(rec.items) && R.cents(c.amount) === R.cents(rec.total))) {
           const amt = Math.round(Number(c.amount) * 100) / 100;
           if (!(amt > 0)) rule('NO_AMOUNT', 'Enter an amount above zero.');
+          if (hasItemLines(rec.items)) rule('ITEM_RECORD', 'The amount of an item sale or purchase cannot be changed. Void it and record it again.');
           rec.items = [{ label: rec.items && rec.items[0] ? rec.items[0].label : '', amount: amt }]; rec.total = amt; q.items = rec.items;
         }
         if (c.paymentMethod !== undefined) {
@@ -383,16 +450,20 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
     return out.rec;
   }
 
-  async function voidRecord(clientId, reason) {
+  const voidRecord = (clientId, reason) => oneAtATime(async () => {
     const why = String(reason || '').trim();
     if (!why) rule('NO_REASON', 'Choose a reason.');
+    const { me } = await ctx();
+    const stock = await getStock(); let restored = 0;
     const out = await change(clientId, 'VOIDED', (rec, { sale, paid }) => {
       if (sale && paid > 0) rule('HAS_PAYMENTS', 'A Lipa Later record that already has a payment cannot be voided.');
+      restored = asRule(() => S.reverseRecord(stock, rec.client_id, metaFor(me)));
       rec.status = 'voided'; rec.void_reason = why; rec.voided_at = new Date(now()).toISOString(); return {};
     });
+    if (restored) await saveStock(stock);
     await queue('record_void', `/business/records/${encodeURIComponent(clientId)}/void`, { client_id: out.changeId, record_client_id: clientId, reason: why, acted_at: out.actedAt }, 'high');
     return out.rec;
-  }
+  });
 
   /** Every line of the business in a range (sales +, purchases −, expenses −, Lipa Later "on credit" 0, each customer payment its own + line). */
   async function transactions(startMs, endMs, filter = 'all') {
@@ -636,6 +707,7 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
       removed.lipa = dropSales.length + dropPurchases.length;
     }
     if (removed.summaries || removed.lipa) await saveData(d);
+    await oneAtATime(async () => { const st = await getStock(); if (S.pruneMoves(st, new Date(cutoff).toISOString())) await saveStock(st); });      // stock history: the same 3 months
     const stm = await read(K(STMT_KEY), []); const keepStm = stm.filter((s) => s.saved_at >= cutoff);
     removed.statements = stm.length - keepStm.length; if (removed.statements) await write(K(STMT_KEY), keepStm);
     const rq = await read(K(REQ_KEY), []); const keepRq = rq.filter((r) => r.status === 'queued' || r.status === 'requested' || (r.requested_at || 0) >= cutoff);
@@ -643,7 +715,7 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
     return removed;
   }
 
-  async function clearAll() { await kv.set(K(DATA_KEY), null); await kv.set(K(PROFILE_KEY), null); await kv.set(K(STMT_KEY), null); await kv.set(K(REQ_KEY), null); await kv.set(K(NOTE_KEY), null); }
+  async function clearAll() { await kv.set(K(DATA_KEY), null); await kv.set(K(PROFILE_KEY), null); await kv.set(K(STMT_KEY), null); await kv.set(K(REQ_KEY), null); await kv.set(K(NOTE_KEY), null); await kv.set(K(STOCK_KEY), null); }
 
   // ---------------------------------------------------------------------------------------------- drafts (half-entered forms stay with their business)
   const draftKey = (name) => `${DRAFT_KEY}:${BID}:${String(name).replace(/[^a-z0-9_-]/gi, '')}`;
@@ -654,5 +726,6 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
   return { businessId: BID, getDraft, saveDraft, clearDraft, getData, getProfile, saveProfile, isOwner, canSee, recordSale, recordPurchase, recordExpense, listRecords,
     reportInputs, report, myTotals, homeToday, lipaCustomers, recordLipaPayment, supplierLipaList, recordSupplierPayment, purchaseSpent, canChange, correctRecord, voidRecord, transactions, buildStatement, closeDays, historyView, periodTotals, transactionsView, summariesInRange,
     listStatements, saveStatement, listRequests, requestStatement, mergeBundle, applyRequests, runRetention, clearAll,
-    listNotifications, unreadNotificationCount, markNotificationsRead };
+    listNotifications, unreadNotificationCount, markNotificationsRead,
+    listItems, itemHistory, addItem, updateItem, receiveStock, writeOffStock, countStock };
 }

@@ -111,6 +111,7 @@ export default function BusinessHomeScreen({ navigation }) {
       ) : null}
 
       <View style={tileGrid}>
+        {tiles.items ? <Tile icon="📦" label="Items & Stock" onPress={() => go('BusinessItems')} /> : null}
         {tiles.purchases ? <Tile icon="🛒" label="Business Purchases" onPress={() => go('BusinessPurchases')} /> : null}
         {tiles.expenses ? <Tile icon="🧾" label="Business Expenses" onPress={() => go('BusinessExpenses')} /> : null}
         <Tile icon="🤝" label="Lipa Later Customers Report" onPress={() => go('LipaLaterCustomers')} />

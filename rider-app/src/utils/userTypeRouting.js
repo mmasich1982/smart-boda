@@ -5,12 +5,14 @@
 //   * the route guard: an Owner-only, Purchases or Expenses screen can never be opened by tile, link or saved route without permission
 // The server enforces the same rules with 403 (backend/app/routers/business_ops.py); this is the phone's half.
 // ADMIN APP: 'admin' is chosen only when the saved status says user_type === 'admin' (set by Setup My Profile / the admin sign-in). Nothing else changes.
+import { mayOpenItems } from './saleModes';
 export const homeKindFor = (status) => (status && status.user_type === 'admin' ? 'admin' : status && status.user_type === 'chama' ? 'chama' : status && (status.user_type === 'business' || (!status.user_type && status.business_id)) ? 'business' : 'rider');      // SMART BIZNA FIX: a status that lost user_type but still names a business is a business user
 
 export const OWNER_ROUTES = ['DailyTradeSummary', 'YesterdayNetProfit', 'BusinessFinancialPerformance', 'BusinessFinancialHistory', 'BusinessTransactions', 'StatementSetup', 'StatementPreview',
   'StatementList', 'Notifications', 'BusinessTeam'];
 export const PURCHASE_ROUTES = ['BusinessPurchases', 'RecordPurchase', 'PurchaseHistory', 'SupplierLipaDetails', 'SupplierLipaReport', 'RecordSupplierPayment', 'SupplierLipaAgeing'];
 export const EXPENSE_ROUTES = ['BusinessExpenses', 'RecordExpense', 'ExpenseHistory'];
+export const ITEM_ROUTES = ['BusinessItems', 'ItemForm', 'StarterItems'];                      // RELEASE 5.5 build 2: Items & Stock
 export const MULTI_BUSINESS_ROUTES = ['BusinessSwitcher', 'AllBusinesses'];       // MULTIPLE BUSINESSES: Owners only (staff belong to one business)
 
 const isOwner = (p) => !!p && p.role === 'OWNER';
@@ -24,6 +26,7 @@ export function businessHomeTiles(profile) {
     purchases: on && (owner || !!profile.can_see_purchases),
     supplierLipa: on && (owner || !!profile.can_see_purchases),                // the Lipa Later Suppliers Report tile follows the Purchases permission
     expenses: on && (owner || !!profile.can_see_expenses),
+    items: on && mayOpenItems(profile),
     performance: on && owner, dailySummary: on && owner, financialHistory: on && owner, yesterdayCard: on && owner,
     locked: !!profile && profile.active === false,
   };
@@ -37,5 +40,6 @@ export function guardBusinessRoute(routeName, profile) {
   if ((OWNER_ROUTES.includes(routeName) || MULTI_BUSINESS_ROUTES.includes(routeName)) && !t.performance) return 'BusinessHome';
   if (PURCHASE_ROUTES.includes(routeName) && !t.purchases) return 'BusinessHome';
   if (EXPENSE_ROUTES.includes(routeName) && !t.expenses) return 'BusinessHome';
+  if (ITEM_ROUTES.includes(routeName) && !t.items) return 'BusinessHome';
   return routeName;
 }

@@ -353,7 +353,7 @@ export function TilePermissionsScreen({ navigation }) {
             {sellers.map((u) => (
               <View key={u.id} style={{ borderTopWidth: 1, borderTopColor: C.line, paddingTop: 8, marginTop: 8 }}>
                 <Text style={{ fontWeight: '700', color: C.ink }}>{u.full_name}{u.status === 'inactive' ? ' (switched off)' : ''}</Text>
-                <Text style={s.label}>Purchases tile — now {u.purchases_allowed ? '✅ sees it' : '🚫 hidden'}</Text>
+                <Text style={s.label}>Purchases tile — now {u.purchases_allowed ? '✅ sees it' : '🚫 hidden'}{!u.purchases_allowed && !u.can_see_costs ? ' (needs a stock permission)' : ''}</Text>
                 <Choice value={u.can_see_purchases} onChange={(v) => save(() => updateBusinessUser(b.id, u.id, { can_see_purchases: v }), `${u.full_name}: Purchases tile saved.`)} />
                 <Text style={s.label}>Expenses tile — now {u.expenses_allowed ? '✅ sees it' : '🚫 hidden'}</Text>
                 <Choice value={u.can_see_expenses} onChange={(v) => save(() => updateBusinessUser(b.id, u.id, { can_see_expenses: v }), `${u.full_name}: Expenses tile saved.`)} />

@@ -37,7 +37,8 @@ export function CorrectRecordScreen({ navigation, route }) {
       <Title>Correct this record</Title>
       <Sub>{KIND_LABEL[rec.kind]}.</Sub>
       {isExpense ? <Field label="Expense details" value={details === null ? rec.details : details} onChangeText={setDetails} maxLength={120} /> : null}
-      <Field label="Amount (KSh)" value={amt} onChangeText={(v) => setAmount(v.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad" />
+      {(rec.items || []).some((i) => i.item_id) ? <Hint>This has items on it: to change the items or the amount, void it and record it again.</Hint> : null}
+      <Field label="Amount (KSh)" editable={!(rec.items || []).some((i) => i.item_id)} value={amt} onChangeText={(v) => setAmount(v.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad" />
       {!isExpense ? (<><Text style={s.label}>Payment method</Text><Tabs tabs={methods.map((m) => ({ key: m, label: methodLabel(m) }))} value={pm || rec.payment_method} onChange={lipa ? () => {} : setPm} />
         {lipa ? <Hint>A Lipa Later record cannot be switched to another method. Void it and record it again if needed.</Hint> : null}</>) : null}
       <Btn label="Save Correction →" onPress={save} disabled={busy || !(parseFloat(amt) > 0)} />

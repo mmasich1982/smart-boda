@@ -149,6 +149,7 @@ def _who(admin) -> str:
 
 def _user_row(u: BusinessUser, b: Business, perms: dict) -> dict:
     purchases, expenses = working_permissions(u, b)
+    purchases = purchases and TP.sees_costs(perms, u.role == OWNER)        # the Purchases tile also needs a stock permission
     return {"id": str(u.id), "full_name": u.full_name, "mobile_number": u.mobile_number, "role": u.role, "status": u.status,
             "can_see_purchases": u.can_see_purchases, "can_see_expenses": u.can_see_expenses,           # NULL = Same as business
             "purchases_allowed": purchases, "expenses_allowed": expenses,                                # the working answer

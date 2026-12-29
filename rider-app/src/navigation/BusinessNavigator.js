@@ -7,6 +7,9 @@ import { View, ActivityIndicator } from 'react-native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useBusinessProfile, useBusinessSession } from '../hooks/useBusiness';
 import { guardBusinessRoute } from '../utils/userTypeRouting';
+import ItemsScreen from '../screens/business/stock/ItemsScreen';
+import ItemFormScreen from '../screens/business/stock/ItemFormScreen';
+import StarterItemsScreen from '../screens/business/stock/StarterItemsScreen';
 import { closeAllBusinessDays, startMidnightCloser } from '../offline/businessDayClose';
 
 import BusinessHomeScreen from '../screens/business/BusinessHomeScreen';
@@ -51,6 +54,7 @@ export const BUSINESS_ROUTES = {
   BusinessTransactions: BusinessTransactionsScreen,
   StatementSetup: StatementSetupScreen, StatementPreview: StatementPreviewScreen, StatementList: StatementListScreen, Notifications: NotificationsScreen,
   BusinessTeam: TeamScreen,
+  BusinessItems: ItemsScreen, ItemForm: ItemFormScreen, StarterItems: StarterItemsScreen,       // RELEASE 5.5 build 2
   BusinessSwitcher: BusinessSwitcherScreen, AllBusinesses: AllBusinessesScreen,          // MULTIPLE BUSINESSES (Owner only, guarded)
 };
 

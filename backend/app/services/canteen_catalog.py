@@ -390,10 +390,13 @@ def save_user_perm(db: Session, business_id, business_user_id, body: dict, actor
         row.outlet_ids = ids
     db.add(row)
     db.flush()
-    if "can_sell" in body and bu.role != "OWNER":          # RELEASE 5.5 build 2: the Sell switch is one of the Team permissions
+    from app.services import team_permissions as TP
+    team = {p: bool(body[col]) for p, col in TP.CANTEEN_COLUMN.items() if col in body}
+    if "can_sell" in body:
+        team["sell"] = bool(body["can_sell"])
+    if team and bu.role != "OWNER":          # RELEASE 5.5 build 2: kept on the Team permissions too, with when and by whom
         from app.models.business import Business
-        from app.services import team_permissions as TP
-        TP.save(db, db.query(Business).filter_by(id=business_id).first(), bu, {"sell": bool(body["can_sell"])}, (actor.name or "Owner")[:80])
+        TP.save(db, db.query(Business).filter_by(id=business_id).first(), bu, team, (actor.name or "Owner")[:80])
     K.audit(db, business_id, actor, "USER_PERM", "business_user", bu.id, body)
     db.commit()
     return K.perm_of(db, bu).as_dict()

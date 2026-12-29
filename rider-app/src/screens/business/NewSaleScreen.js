@@ -13,43 +13,35 @@
 // without going Home. The report's back link brings the person back here (back target 'NewSale'); a half-keyed sale is kept as a draft meanwhile.
 import React, { useState } from 'react';
 import { Alert, Text, View } from 'react-native';
-import { Screen, BackLink, Title, Sub, Card, Row, Tabs, Field, Btn, Hint, Banner, ShortcutBar, Empty, s, C } from './BizUI';
+import { Screen, BackLink, Title, Sub, Card, Row, Tabs, Field, Btn, Hint, Banner, ShortcutBar, s, C } from './BizUI';
 import BizDateField from './BizDateField';
 import BizCalculator from './BizCalculator';
 import useSaleModeTabs from '../../components/SaleModeTabs';
-import { maySell } from '../../utils/saleModes';
+import { maySell, hasItemList } from '../../utils/saleModes';
+import ItemSale from './stock/ItemSale';
+import TodayHero from './TodayHero';
+import { SAVED_TEXT } from './savedText';
 import store, { BusinessRuleError } from '../../offline/businessRepository';
 import { useBizDraft, useBizData, useBusinessProfile } from '../../hooks/useBusiness';
 import useShortcuts, { useReportTiles } from '../../hooks/useShortcuts';
 import { useTimedMessage, SAVED_MESSAGE_MS } from '../../hooks/useTimedMessage';
 import { kes, defaultDueDate } from '../../utils/businessFormat';
 
-export const SAVED_TEXT = 'Sale/Service saved successfully';
+export { SAVED_TEXT, TodayHero };
 const METHODS = [{ key: 'CASH', label: 'Cash' }, { key: 'MPESA', label: 'M-Pesa' }, { key: 'CARD', label: 'Card' }, { key: 'LIPA_LATER', label: 'Lipa Later' }];
-
-/** The hero card under Save: today's total and how many sales were made today. Same figures and wording as the Home hero. */
-export function TodayHero({ owner, today }) {
-  const t = today || { income: 0, sales: 0 };
-  return (
-    <View style={[s.hero, { backgroundColor: C.asphalt }]} testID="today-hero" accessibilityLabel="Today's sales">
-      <Text style={s.heroLabel}>{owner ? "Today's Sales/Service Total (whole business)" : "Today's Sales/Service Total (yours)"}</Text>
-      <Text style={s.heroAmt} testID="today-hero-amount">{kes(t.income)}</Text>
-      <Text style={s.heroSmall} testID="today-hero-count">{t.sales} {t.sales === 1 ? 'sale/service' : 'sales/services'} made today</Text>
-    </View>
-  );
-}
 
 /** RELEASE 5.5 build 2: the one way into a sale, for every business type. What it shows follows the business's sale mode. */
 export default function NewSaleScreen({ navigation }) {
   const { profile } = useBusinessProfile();
-  const { tab, bar } = useSaleModeTabs(profile);
+  const { data: items, reload: reloadItems } = useBizData(() => (hasItemList(profile) ? store.listItems() : Promise.resolve([])), [profile && profile.business_id, profile && profile.sale_mode]);
+  const { tab, bar } = useSaleModeTabs(profile, !!(items && items.length));
   if (!maySell(profile)) return <Notice navigation={navigation} bar={null}><Banner tone="amber" text="Selling has not been allowed for you. Please ask the Business Owner." /></Notice>;
   if (tab === 'CALC') return <CalculatorSale navigation={navigation} bar={bar} />;
   if (profile && profile.business_type_code === 'school_canteen') {
     const CanteenSaleScreen = require('../canteen/CanteenSaleScreen').default;      // the canteen's picture grid and cart (loaded only for a canteen)
     return <CanteenSaleScreen navigation={navigation} tabs={bar} />;
   }
-  return <Notice navigation={navigation} bar={bar}><Empty>Your item list is not ready yet. Stock / Items selling for your business type comes in the next update.</Empty></Notice>;
+  return <ItemSale navigation={navigation} tabs={bar} profile={profile} items={items || []} reloadItems={reloadItems} />;
 }
 
 function Notice({ navigation, bar, children }) {
