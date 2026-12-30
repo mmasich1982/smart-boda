@@ -8,6 +8,7 @@ import { useBizDraft } from '../../hooks/useBusiness';
 import { useCanteen, useLoad } from '../../hooks/useCanteen';
 import { useCT } from '../../hooks/useCanteenText';
 import { BrandBar, LoadState, OfflineNote, ChoiceChips, PageNav } from '../../components/canteen/CanteenUI';
+import { useCanteenStock } from '../../hooks/useCanteenStock';
 import ProductGrid from '../../components/canteen/ProductGrid';
 import { brandForLevel } from '../../theme/canteenBrand';
 import { cartAdd, localSearch, gridSlots } from '../../utils/canteenRules';
@@ -23,6 +24,7 @@ export default function CanteenSaleMoreScreen({ navigation }) {
   const [cat, setCat] = useState(null);
   const [page, setPage] = useState(1);
   const outletId = c.outlet && c.outlet.id;
+  const stock = useCanteenStock(c);
   const brand = brandForLevel(c.outlet && c.outlet.level);
 
   const res = useLoad(async () => {
@@ -37,7 +39,7 @@ export default function CanteenSaleMoreScreen({ navigation }) {
   const inCart = Object.fromEntries(lines.map((l) => [l.item_id, l.qty]));
   const data = res.data;
   const cats = (data && data.categories && data.categories.length ? data.categories : (c.boot && c.boot.categories) || []).filter((x) => x.active !== false);
-  const tiles = data ? (data.items || []).map((i) => (i.kind ? i : { ...i, kind: 'item', item_id: i.item_id || i.id })) : [];
+  const tiles = data ? (data.items || []).map((i) => (i.kind ? i : { ...i, kind: 'item', item_id: i.item_id || i.id })).map(stock.withQty) : [];
   const slots = gridSlots(tiles).slice(0, 11).concat([{ kind: 'back' }]);
   const pages = (data && data.pages) || 1;
 

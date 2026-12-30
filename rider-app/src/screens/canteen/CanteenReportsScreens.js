@@ -10,7 +10,7 @@ import DataTable from '../../components/canteen/DataTable';
 import { periodDays } from '../../utils/canteenRules';
 
 export const REPORT_NAMES = ['sales-by-item', 'sales-by-category', 'sales-by-outlet', 'sales-by-user', 'best-sellers', 'slow-movers', 'stock-levels', 'stock-valuation', 'low-stock', 'expiring', 'expired',
-  'write-offs', 'stock-movements', 'variance', 'wallet-liability', 'wallet-topups', 'wallet-statement', 'topup-cash-trail', 'low-balances', 'loyalty', 'preorders', 'queries', 'profit', 'shift-closes', 'audit'];
+  'wallet-liability', 'wallet-topups', 'wallet-statement', 'topup-cash-trail', 'low-balances', 'loyalty', 'preorders', 'queries', 'profit', 'shift-closes', 'audit'];
 
 export function CanteenReportsScreen({ navigation }) {
   const { t } = useCT();

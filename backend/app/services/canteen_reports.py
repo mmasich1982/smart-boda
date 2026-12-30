@@ -10,10 +10,11 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models import canteen as M
-from app.services import canteen_core as K, canteen_rules as R
+from app.models.business import BusinessStockDay
+from app.services import canteen_core as K, canteen_rules as R, canteen_copy as CP
 
-NAMES = ("sales-by-item", "sales-by-category", "sales-by-outlet", "sales-by-user", "best-sellers", "slow-movers", "stock-levels", "stock-valuation", "low-stock", "expiring", "expired", "write-offs",
-         "stock-movements", "variance", "wallet-liability", "wallet-topups", "wallet-statement", "topup-cash-trail", "low-balances", "loyalty", "preorders", "queries", "profit", "shift-closes", "audit")
+NAMES = ("sales-by-item", "sales-by-category", "sales-by-outlet", "sales-by-user", "best-sellers", "slow-movers", "stock-levels", "stock-valuation", "low-stock", "expiring", "expired",
+         "wallet-liability", "wallet-topups", "wallet-statement", "topup-cash-trail", "low-balances", "loyalty", "preorders", "queries", "profit", "shift-closes", "audit")
 
 
 def _t(title, cols, rows, totals=None):
@@ -112,7 +113,7 @@ def _r_best_sellers(db, bid, oid, frm, to, items, cats, outlets, today, sid):
 def _r_slow_movers(db, bid, oid, frm, to, items, cats, outlets, today, sid):
     sold = _agg_items(_sales(db, bid, oid, frm, to))
     lv = {}
-    for v in db.query(M.CanteenStockLevel).filter_by(business_id=bid).filter(*( [M.CanteenStockLevel.outlet_id == oid] if oid else [])).all():
+    for v in CP.levels(db, bid, oid):
         lv[v.item_id] = lv.get(v.item_id, Decimal(0)) + Decimal(str(v.qty))
     rows = [{"item": i.name, "in_stock": float(lv.get(i.id, 0)), "sold": float(sold[str(i.id)]["qty"]) if str(i.id) in sold else 0} for i in items.values() if i.active and lv.get(i.id, 0) > 0]
     rows = sorted([r for r in rows if r["sold"] == 0], key=lambda r: -r["in_stock"])
@@ -120,8 +121,7 @@ def _r_slow_movers(db, bid, oid, frm, to, items, cats, outlets, today, sid):
 
 
 def _levels(db, bid, oid):
-    q = db.query(M.CanteenStockLevel).filter_by(business_id=bid)
-    return q.filter(M.CanteenStockLevel.outlet_id == oid).all() if oid else q.all()
+    return CP.levels(db, bid, oid)        # as the Owner's phone last sent them
 
 
 def _r_stock_levels(db, bid, oid, frm, to, items, cats, outlets, today, sid):
@@ -152,33 +152,6 @@ def _r_expiring(db, bid, oid, frm, to, items, cats, outlets, today, sid):
 def _r_expired(db, bid, oid, frm, to, items, cats, outlets, today, sid):
     rows = [{"item": i.name, "expiry_date": i.expiry_date.isoformat(), "days_ago": (today - i.expiry_date).days} for i in items.values() if i.active and R.is_expired(i.expiry_date, today)]
     return _t("Expired items (cannot be sold)", [("item", "Item"), ("expiry_date", "Expiry date"), ("days_ago", "Days ago")], rows)
-
-
-def _ledger(db, bid, oid, frm, to, kinds=None):
-    q = db.query(M.CanteenStockLedger).filter(M.CanteenStockLedger.business_id == bid, M.CanteenStockLedger.created_at >= _bounds(frm, to)[0], M.CanteenStockLedger.created_at < _bounds(frm, to)[1])
-    if oid:
-        q = q.filter(M.CanteenStockLedger.outlet_id == oid)
-    if kinds:
-        q = q.filter(M.CanteenStockLedger.kind.in_(kinds))
-    return q.order_by(M.CanteenStockLedger.created_at.desc()).limit(1000).all()
-
-
-def _r_write_offs(db, bid, oid, frm, to, items, cats, outlets, today, sid):
-    rows = [{"when": r.created_at.isoformat(), "outlet": outlets.get(r.outlet_id, "?"), "item": items[r.item_id].name if r.item_id in items else "?", "qty": -float(r.qty), "value": R.money(R.cogs_cents(-r.qty, r.unit_cost)),
-             "reason": r.note, "by": r.actor_name} for r in _ledger(db, bid, oid, frm, to, ("WRITE_OFF",))]
-    return _t("Write-offs", [("when", "When"), ("outlet", "Outlet"), ("item", "Item"), ("qty", "Qty"), ("value", "Value (KSh)"), ("reason", "Reason"), ("by", "By")], rows, {"value": round(sum(r["value"] for r in rows), 2)})
-
-
-def _r_stock_movements(db, bid, oid, frm, to, items, cats, outlets, today, sid):
-    rows = [{"when": r.created_at.isoformat(), "outlet": outlets.get(r.outlet_id, "?"), "item": items[r.item_id].name if r.item_id in items else "?", "kind": r.kind, "qty": float(r.qty), "unit_cost": float(r.unit_cost),
-             "qty_after": float(r.qty_after), "by": r.actor_name} for r in _ledger(db, bid, oid, frm, to)]
-    return _t("Stock movements", [("when", "When"), ("outlet", "Outlet"), ("item", "Item"), ("kind", "Kind"), ("qty", "Qty"), ("unit_cost", "Cost"), ("qty_after", "Qty after"), ("by", "By")], rows)
-
-
-def _r_variance(db, bid, oid, frm, to, items, cats, outlets, today, sid):
-    rows = [{"when": r.created_at.isoformat(), "outlet": outlets.get(r.outlet_id, "?"), "item": items[r.item_id].name if r.item_id in items else "?", "variance": float(r.qty), "value": R.money(R.cogs_cents(r.qty, r.unit_cost)), "by": r.actor_name}
-            for r in _ledger(db, bid, oid, frm, to, ("COUNT_ADJ",))]
-    return _t("Stock count variances", [("when", "When"), ("outlet", "Outlet"), ("item", "Item"), ("variance", "Variance"), ("value", "Value (KSh)"), ("by", "Posted by")], rows, {"value": round(sum(r["value"] for r in rows), 2)})
 
 
 def _r_wallet_liability(db, bid, oid, frm, to, items, cats, outlets, today, sid):
@@ -246,13 +219,24 @@ def _r_queries(db, bid, oid, frm, to, items, cats, outlets, today, sid):
     return _t("Parent queries", [("when", "When"), ("student", "Student"), ("about", "About"), ("message", "Message"), ("status", "Status"), ("answer", "Answer")], rows)
 
 
+def _written_off_cents(db, bid, oid, frm, to) -> int:
+    """What was written off in the period, from the daily stock records the Owner's phone sends, at today's average cost."""
+    known = {CP.key(v.outlet_id, v.item_id): v for v in CP.levels(db, bid, oid)}
+    total = 0
+    for d in db.query(BusinessStockDay).filter(BusinessStockDay.business_id == bid, BusinessStockDay.day >= frm, BusinessStockDay.day <= to):
+        for k, row in d.data.items():
+            if k in known and row.get("off"):
+                total += R.cogs_cents(Decimal(int(row["off"])) / 1000, CP.unit_cost(db, bid, known[k].outlet_id, known[k].item_id, {str(known[k].item_id): known[k]}))
+    return total
+
+
 def _r_profit(db, bid, oid, frm, to, items, cats, outlets, today, sid):
     sales = _sales(db, bid, oid, frm, to)
     by = defaultdict(int)
     for s in sales:
         by[s.payment_method] += R.cents(s.total)
     cogs = sum(R.cents(s.cogs) for s in sales)
-    wo = sum(R.cogs_cents(-r.qty, r.unit_cost) for r in _ledger(db, bid, oid, frm, to, ("WRITE_OFF",)))
+    wo = _written_off_cents(db, bid, oid, frm, to)
     lipa_unpaid = by.get("LIPA_LATER", 0)
     income = sum(v for k, v in by.items() if k != "LIPA_LATER")
     rows = [{"line": "Sales received (wallet spent, cash, M-Pesa, card)", "amount": R.money(income)}, {"line": "Lipa Later sales (income only when paid)", "amount": R.money(lipa_unpaid)},

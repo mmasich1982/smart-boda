@@ -11,6 +11,7 @@ export const PARENT_TILES = [
   { key: 'ledger', icon: '📒', labelKey: 'parent.t_ledger', child: true },
   { key: 'payments', icon: '💳', labelKey: 'parent.t_payments', child: true },
   { key: 'preorders', icon: '🕒', labelKey: 'parent.t_preorders', child: true },
+  { key: 'menu', icon: '🍎', labelKey: 'parent.t_menu', child: true },
   { key: 'loyalty', icon: '⭐', labelKey: 'parent.t_loyalty', child: true },
   { key: 'alerts', icon: '🔔', labelKey: 'parent.t_alerts', child: false },
   { key: 'statement', icon: '📄', labelKey: 'parent.t_statement', child: true },

@@ -33,7 +33,7 @@ export function canteenTiles(profile, perm) {
   if (can(profile, perm, 'can_topup')) add('topup', 'CanteenTopup', '💰', 'home.topup');
   if (can(profile, perm, 'can_receive_stock')) add('receive', 'CanteenReceiveStock', '📦', 'home.receive');
   if (can(profile, perm, 'can_writeoff')) add('writeoff', 'CanteenWriteoff', '🗑️', 'home.writeoff');
-  if (!owner && can(profile, perm, 'can_count')) add('count', 'CanteenStockCount', '🔢', 'home.count');
+  if (can(profile, perm, 'can_count')) add('count', 'CanteenStockCount', '🔢', 'home.count');
   if (owner) {
     add('suppliers', 'CanteenSuppliers', '🚚', 'home.suppliers');
     add('items', 'CanteenItemsHub', '🏷️', 'home.items');
@@ -43,6 +43,7 @@ export function canteenTiles(profile, perm) {
   }
   add('shift', 'CanteenShiftClose', '🔒', 'home.shift');
   if (can(profile, perm, 'can_view_reports')) add('reports', 'CanteenReports', '📊', 'home.reports');
+  if (can(profile, perm, 'can_view_reports') && profile.sale_mode !== 'CALCULATOR') add('stockreports', 'StockReports', '📈', 'home.stock_reports');
   add('queries', 'CanteenQueries', '💬', 'home.queries');
   add('outlet', 'CanteenOutlet', '🏫', 'home.outlet');
   return t;

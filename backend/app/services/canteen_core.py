@@ -1,7 +1,7 @@
 # backend/app/services/canteen_core.py
 # SMART BIZNA RELEASE 5.0 (School Canteen): the shared building blocks every canteen service uses: who did it (Actor), the audit trail, the settings row, the receipt counter,
-# the Sales/Service Person's canteen permissions, the stock movement and the wallet posting. The two that move value (stock_move, wallet_post) take a ROW LOCK on the row they change
-# and are the only code that writes canteen_stock_* / canteen_wallet_txn, so the ledgers can only ever be appended to.
+# the Sales/Service Person's canteen permissions and the wallet posting. wallet_post takes a ROW LOCK on the row it changes
+# and is the only code that writes canteen_wallet_txn, so that ledger can only ever be appended to.
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
@@ -121,42 +121,6 @@ def outlet_of(db: Session, business_id, outlet_id, perm: Optional[Perm] = None, 
     if perm and not perm.outlet_ok(o.id):
         raise CanteenError("OUTLET_NOT_ALLOWED", "You are not allowed to work at this outlet.", 403)
     return o
-
-
-# ------------------------------------------------------------------------------------------------- stock
-def stock_level(db: Session, business_id, outlet_id, item_id, lock=True) -> M.CanteenStockLevel:
-    q = db.query(M.CanteenStockLevel).filter(M.CanteenStockLevel.outlet_id == outlet_id, M.CanteenStockLevel.item_id == item_id)
-    if lock:
-        q = q.with_for_update()
-    lv = q.first()
-    if not lv:
-        lv = M.CanteenStockLevel(outlet_id=outlet_id, item_id=item_id, business_id=business_id, qty=Decimal(0), avg_cost=Decimal(0))
-        db.add(lv)
-        db.flush()
-    return lv
-
-
-def stock_move(db: Session, business_id, outlet_id, item_id, kind, qty, unit_cost=None, actor: Actor = SYSTEM, ref_type=None, ref_id=None, supplier_id=None, note=None):
-    """The ONLY way stock changes. qty is signed. Incoming kinds (OPENING, RECEIVE, TRANSFER_IN, VOID_RETURN) update the moving average cost with unit_cost; outgoing kinds leave at the
-    current average cost. COUNT_ADJ moves at the current average. Returns (ledger_row, unit_cost_used)."""
-    if kind not in M.STOCK_KINDS:
-        raise CanteenError("BAD_STOCK_KIND", "Unknown stock movement.", 422)
-    q = R.qty(qty)
-    lv = stock_level(db, business_id, outlet_id, item_id)
-    incoming = kind in (M.ST_OPENING, M.ST_RECEIVE, M.ST_TRANSFER_IN, M.ST_VOID_RETURN)
-    if incoming and q <= 0:
-        raise CanteenError("BAD_QTY", "The quantity must be above zero.", 422)
-    if incoming:
-        cost = Decimal(str(unit_cost)) if unit_cost is not None else Decimal(str(lv.avg_cost))
-        lv.avg_cost = R.avg_cost_after_receive(lv.qty, lv.avg_cost, q, cost)
-        used = cost
-    else:
-        used = Decimal(str(lv.avg_cost))
-    lv.qty = R.qty(Decimal(str(lv.qty)) + q)
-    row = M.CanteenStockLedger(business_id=business_id, outlet_id=outlet_id, item_id=item_id, kind=kind, qty=q, unit_cost=used, qty_after=lv.qty, ref_type=ref_type,
-                               ref_id=str(ref_id) if ref_id else None, supplier_id=supplier_id, note=note, actor_type=actor.type, actor_id=actor.id, actor_name=actor.name)
-    db.add(row)
-    return row, used
 
 
 # ------------------------------------------------------------------------------------------------- wallet

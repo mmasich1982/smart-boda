@@ -27,11 +27,11 @@ export const mayDo = (p, permission) => !!p && p.active !== false && (p.role ===
 export const STOCK_PERMISSIONS = ['receive_stock', 'writeoff', 'count_stock', 'items_prices'];
 export const seesCosts = (p) => STOCK_PERMISSIONS.some((x) => mayDo(p, x));
 
-/** The Items & Stock screens: other business types with item selling (a canteen keeps its own screens), for people who handle stock. */
-export const hasItemList = (p) => !!p && !isCanteen(p) && saleModeOf(p) !== 'CALCULATOR';
+/** Stock on the phone: every business that sells by item, the school canteen included (its item list is its catalogue, per outlet). */
+export const hasItemList = (p) => !!p && saleModeOf(p) !== 'CALCULATOR';
 export const mayOpenItems = (p) => hasItemList(p) && seesCosts(p);
 
-/** The stock tiles on Home (hidden for Calculator-only businesses; a canteen keeps its own). */
+/** The stock tiles on Home (hidden for Calculator-only businesses; the canteen Home has its own list). */
 export const stockTiles = (p) => {
   const on = hasItemList(p);
   return {

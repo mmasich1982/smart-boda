@@ -127,7 +127,8 @@ export function rebuild(st, raw) {
   const q = fold(server.quantities.data, [...server.lines, ...extra]);
   Object.values(items).forEach((i) => {
     const n = q[i.id] || blank();
-    Object.assign(i, { qty_m: n.qty_m, avg_cost: n.avg_cost, expiry: n.expiry, counted_at: n.counted_at });
+    Object.assign(i, { qty_m: n.qty_m, avg_cost: n.avg_cost, expiry: n.expiry || i.catalogue_expiry || null, counted_at: n.counted_at });
+    if (server.reserved) i.reserved_m = server.reserved[i.id] || 0;          // held for accepted pre-orders
   });
   const known = new Set(st.moves.map((m) => m.id));
   const moves = [...st.moves, ...server.lines.filter((l) => !known.has(l.id))].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));

@@ -1,6 +1,7 @@
 # backend/app/services/canteen_sales.py
 # SMART BIZNA RELEASE 5.0 (School Canteen): the canteen sale, its void, loyalty and pre-orders.
-# A canteen sale writes, in ONE transaction: the ordinary business_sale line (so daily summaries and profit keep working), the canteen's own copy (canteen_sale), the stock movements,
+# RELEASE 5.5 build 2 step 4: stock is checked and counted on the phones; nothing here changes a quantity.
+# A canteen sale writes, in ONE transaction: the ordinary business_sale line (so daily summaries and profit keep working), the canteen's own copy (canteen_sale),
 # the wallet spend (WALLET sales only; online only), the best-seller roll-up and the loyalty points, then queues the parent's notices. Idempotent on client_id.
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -12,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.models import canteen as M
 from app.models.business_ops import BusinessSale
-from app.services import canteen_core as K, canteen_rules as R, canteen_notify as N
+from app.services import canteen_core as K, canteen_rules as R, canteen_notify as N, canteen_copy as CP
 
 METHODS = ("CASH", "MPESA", "CARD", "LIPA_LATER", "WALLET")
 
@@ -21,7 +22,7 @@ def _day(dt):
     return R.eat_day(dt)
 
 
-def _lines(db, business_id, outlet: M.CanteenOutlet, raw_lines, today, offline=False, price_override=None):
+def _lines(db, business_id, outlet: M.CanteenOutlet, raw_lines, today, price_override=None):
     """Validate the cart against the catalogue and the outlet: returns [{item, qty, price_c, amount_c, level}] or raises CanteenError."""
     merged = {}
     for ln in raw_lines or []:
@@ -33,7 +34,6 @@ def _lines(db, business_id, outlet: M.CanteenOutlet, raw_lines, today, offline=F
         raise K.CanteenError("EMPTY_CART", "Add at least one item.", 422)
     items = {str(i.id): i for i in db.query(M.CanteenItem).filter(M.CanteenItem.business_id == business_id, M.CanteenItem.id.in_(list(merged))).all()}
     prices = {str(p.item_id): p.selling_price for p in db.query(M.CanteenItemPrice).filter(M.CanteenItemPrice.outlet_id == outlet.id, M.CanteenItemPrice.item_id.in_(list(merged))).all()}
-    levels = {str(v.item_id): v for v in db.query(M.CanteenStockLevel).filter(M.CanteenStockLevel.outlet_id == outlet.id, M.CanteenStockLevel.item_id.in_(list(merged))).all()}
     out = []
     for iid, q in merged.items():
         it = items.get(iid)
@@ -45,9 +45,6 @@ def _lines(db, business_id, outlet: M.CanteenOutlet, raw_lines, today, offline=F
         price = price if price is not None else prices.get(iid)
         if price is None:
             raise K.CanteenError("NO_PRICE", f"{it.name} has no selling price at this outlet.")
-        lv = levels.get(iid)
-        if not offline and (not lv or Decimal(str(lv.qty)) < q):
-            raise K.CanteenError("OUT_OF_STOCK", f"{it.name}: not enough stock ({(lv.qty if lv else 0):g} left).")
         out.append({"item": it, "qty": q, "price_c": R.cents(price), "amount_c": R.cents(Decimal(str(price)) * q)})
     return out
 
@@ -70,7 +67,7 @@ def create_sale(db: Session, business_id, bu, body: dict, actor: K.Actor, preord
         when = K.now()
     day = _day(when)
     override = {ln["item_id"]: ln.get("unit_price") for ln in body["lines"] if ln.get("unit_price") is not None} if preorder else None
-    lines = _lines(db, business_id, outlet, body["lines"], _day(K.now()), bool(body.get("offline")), override)
+    lines = _lines(db, business_id, outlet, body["lines"], _day(K.now()), override)
     total_c = sum(l["amount_c"] for l in lines)
     if total_c <= 0:
         raise K.CanteenError("EMPTY_CART", "The total must be above zero.", 422)
@@ -116,8 +113,9 @@ def create_sale(db: Session, business_id, bu, body: dict, actor: K.Actor, preord
                 txn, _ = K.wallet_post(db, business_id, st.id, "SPEND", total_c, f"sale:{cid}", actor, outlet.id, receipt, "SALE", sale.id)
             balance_after = float(txn.balance_after)
         cogs_c, snap = 0, []
+        copy = {str(v.item_id): v for v in CP.levels(db, business_id, outlet.id)}
         for l in lines:
-            _, cost = K.stock_move(db, business_id, outlet.id, l["item"].id, M.ST_SALE, -l["qty"], None, actor, "SALE", sale.id)
+            cost = CP.unit_cost(db, business_id, outlet.id, l["item"].id, copy)
             c = R.cogs_cents(l["qty"], cost)
             cogs_c += c
             snap.append({"item_id": str(l["item"].id), "name": l["item"].name, "qty": float(l["qty"]), "unit_price": R.money(l["price_c"]), "unit_cost": float(cost), "amount": R.money(l["amount_c"])})
@@ -197,11 +195,10 @@ def redeem_points(db: Session, business_id, student_id, points, client_id, actor
 
 # ------------------------------------------------------------------------------------------------- void
 def reverse_sale(db: Session, cs: M.CanteenSale, actor: K.Actor):
-    """Undo a canteen sale: stock back at the cost it left at, wallet refunded to the wallet, points taken back. Does NOT touch business_sale (the caller does)."""
+    """Undo a canteen sale: wallet refunded to the wallet, points taken back (the phone puts the stock back). Does NOT touch business_sale (the caller does)."""
     if cs.status == "voided":
         raise K.CanteenError("ALREADY_VOIDED", "This sale is already voided.")
     for l in cs.items:
-        K.stock_move(db, cs.business_id, cs.outlet_id, l["item_id"], M.ST_VOID_RETURN, Decimal(str(l["qty"])), Decimal(str(l["unit_cost"])), actor, "SALE_VOID", cs.id)
         row = db.query(M.CanteenItemDay).filter_by(outlet_id=cs.outlet_id, item_id=l["item_id"], day=cs.trading_day).first()
         if row:
             row.qty = max(Decimal(0), Decimal(str(row.qty)) - Decimal(str(l["qty"])))
@@ -249,7 +246,7 @@ def create_preorder(db: Session, business_id, bu, body: dict, actor: K.Actor, so
     pickup = body["pickup_day"]
     if pickup < today:
         raise K.CanteenError("PAST_DAY", "Choose today or a later day for pick-up.", 422)
-    lines = _lines(db, business_id, outlet, body["lines"], pickup, offline=True)       # stock is checked when collected
+    lines = _lines(db, business_id, outlet, body["lines"], pickup)                    # stock is checked by the seller's phone when it accepts
     total_c = sum(l["amount_c"] for l in lines)
     try:
         R.check_sale_limits(total_c, 0, st.per_txn_limit, None, st.blocked_item_ids, st.blocked_category_ids, [{"item_id": l["item"].id, "category_id": l["item"].category_id, "name": l["item"].name} for l in lines])
@@ -267,6 +264,24 @@ def create_preorder(db: Session, business_id, bu, body: dict, actor: K.Actor, so
     if commit:
         db.commit()
     return {"status": "recorded", "id": str(po.id), "collection_no": po.collection_no, "total": R.money(total_c), "balance_after": float(txn.balance_after), "held": float(st.held_amount)}
+
+
+def accept_preorder(db: Session, business_id, bu, preorder_id, actor: K.Actor, commit=True) -> dict:
+    """The seller's phone has seen there is enough stock: the quantity is now reserved on every phone that syncs."""
+    po = db.query(M.CanteenPreorder).filter(M.CanteenPreorder.id == preorder_id, M.CanteenPreorder.business_id == business_id).with_for_update().first()
+    if not po:
+        raise K.CanteenError("NOT_FOUND", "Pre-order not found.", 404)
+    if po.status != "HELD":
+        raise K.CanteenError("NOT_HELD", "This pre-order is no longer waiting for collection.")
+    K.outlet_of(db, business_id, po.outlet_id, K.perm_of(db, bu))
+    if po.accepted_at is None:
+        po.accepted_at = K.now()
+        st = K.student_of(db, business_id, po.student_id)
+        N.preorder_event(db, st, "PREORDER_ACCEPTED", f"Pre-order {po.collection_no} for {st.full_name} was accepted.", po.id)
+        K.audit(db, business_id, actor, "PREORDER_ACCEPTED", "canteen_preorder", po.id)
+    if commit:
+        db.commit()
+    return {"status": "accepted", "id": str(po.id)}
 
 
 def collect_preorder(db: Session, business_id, bu, preorder_id, actor: K.Actor, commit=True) -> dict:

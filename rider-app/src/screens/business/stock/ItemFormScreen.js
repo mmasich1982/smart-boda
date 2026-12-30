@@ -28,7 +28,7 @@ export default function ItemFormScreen({ navigation, route }) {
     else setF(EMPTY);
   }, [item && item.id]);   // eslint-disable-line react-hooks/exhaustive-deps
   const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
-  const canEdit = mayDo(profile, 'items_prices');
+  const canEdit = mayDo(profile, 'items_prices') && !(profile && profile.business_type_code === 'school_canteen');
   const goods = f.kind !== 'SERVICE';
 
   const run = async (fn, done) => {

@@ -5,6 +5,8 @@
 #   PUT  /business/stock/quantities   the Owner's phone sends the folded quantities and daily records; those lines are then dropped
 #   GET  /admin/businesses/{id}/stock the Administrator's read-only view
 # Buying prices are never sent to a person without a stock permission.
+# Step 4: a school canteen uses the same routes. Its item list is the canteen catalogue (one entry per outlet, "<outlet id>|<item id>"), so phones send it no items;
+# the quantities held for accepted pre-orders come with the answer.
 from datetime import datetime, date, timedelta, timezone
 from typing import List, Optional, Literal
 
@@ -17,12 +19,13 @@ from app.auth import require_admin, get_current_rider
 from app.database import get_db
 from app.models.business import (Business, BusinessStockItem, BusinessStockQuantity, BusinessStockLine, BusinessStockDay, BusinessUserPermission)
 from app.routers.business_ops import Ctx, get_ctx, business_header
-from app.services import team_permissions as TP
+from app.services import team_permissions as TP, canteen_copy as CP, canteen_core as K
 
 router = APIRouter(prefix="/business/stock", tags=["business-stock"])
 admin_router = APIRouter(prefix="/admin/businesses", tags=["admin-businesses"], dependencies=[Depends(require_admin)])
 
 ID = Field(min_length=4, max_length=64)
+STOCK_ID = Field(min_length=4, max_length=80)          # a canteen stock id is two ids: outlet and item
 QTY = Field(default=None, ge=-10**12, le=10**12)
 # what a person needs to send each kind of line. OWNER = the Owner only
 NEEDS = {"ITEM_ADDED": ("items_prices",), "ITEM_CHANGED": ("items_prices",), "OPENING": ("receive_stock",), "RECEIVE": ("receive_stock",),
@@ -47,7 +50,7 @@ class LineIn(BaseModel):
     model_config = ConfigDict(extra="ignore")
     id: str = ID
     type: Literal["ITEM_ADDED", "ITEM_CHANGED", "OPENING", "RECEIVE", "PURCHASE", "SALE", "VOID", "WRITEOFF", "COUNT_REQUEST", "COUNT", "COUNT_REJECTED"]
-    item_id: str = ID
+    item_id: str = STOCK_ID
     at: datetime
     of_at: Optional[datetime] = None
     qty_m: Optional[int] = QTY
@@ -81,9 +84,17 @@ def _aware(t):
     return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
 
 
-def _stock_business(c: Ctx):
-    if c.biz.business_type_code == "school_canteen":
-        raise HTTPException(409, {"code": "NOT_FOR_CANTEEN", "message": "A school canteen keeps its stock on the canteen screens."})
+def _is_canteen(c: Ctx) -> bool:
+    return c.biz.business_type_code == "school_canteen"
+
+
+def _canteen_outlets(db, c: Ctx):
+    """The outlets this person may work at (None = all of them)."""
+    if c.is_owner:
+        return None
+    perm = K.perm_of(db, c.bu)
+    from app.models import canteen as M
+    return {str(o.id) for o in db.query(M.CanteenOutlet).filter_by(business_id=c.biz.id).all() if perm.outlet_ok(o.id)}
 
 
 def _perms(db, c: Ctx):
@@ -111,7 +122,6 @@ def stock_ctx(rider=Depends(get_current_rider), bid: Optional[str] = Depends(bus
 
 @router.get("")
 def get_stock(c: Ctx = Depends(stock_ctx), db: Session = Depends(get_db)):
-    _stock_business(c)
     perms, costs = _perms(db, c)
     bid = c.biz.id
     q = db.query(BusinessStockQuantity).filter_by(business_id=bid).with_for_update(read=True).first()     # the copy and the lines are read as one
@@ -124,19 +134,27 @@ def get_stock(c: Ctx = Depends(stock_ctx), db: Session = Depends(get_db)):
     if c.is_owner or perms.get("view_reports"):
         since = date.today() - timedelta(days=DAYS_SENT)
         days = {d.day.isoformat(): d.data for d in db.query(BusinessStockDay).filter(BusinessStockDay.business_id == bid, BusinessStockDay.day >= since)}
-    return {"business_id": str(bid), "server_time": _now().isoformat(),
-            "items": [r.data for r in db.query(BusinessStockItem).filter_by(business_id=bid)],
+    extra = {}
+    if _is_canteen(c):
+        items = CP.stock_items(db, bid, _canteen_outlets(db, c))
+        extra = {"reserved": CP.reserved(db, bid)}
+    else:
+        items = [r.data for r in db.query(BusinessStockItem).filter_by(business_id=bid)]
+    return {"business_id": str(bid), "server_time": _now().isoformat(), **extra,
+            "items": items,
             "quantities": {"version": q.version if q else 0, "as_of": q.as_of.isoformat() if q else None, "data": qdata},
             "lines": lines, "days": days}
 
 
 @router.post("/push")
 def push_stock(body: PushIn, c: Ctx = Depends(stock_ctx), db: Session = Depends(get_db)):
-    _stock_business(c)
     perms, _costs = _perms(db, c)
     bid, who = c.biz.id, {"id": str(c.bu.id), "name": (c.bu.full_name or "")[:80], "role": c.bu.role}
     out = {"items": [], "lines": [], "rejected": []}
     for it in body.items:
+        if _is_canteen(c):                                          # canteen items are kept in the canteen catalogue
+            out["rejected"].append({"id": it.id, "reason": "NOT_ALLOWED"})
+            continue
         if not _may(db, c, perms, ("items_prices",), it.updated_at):
             out["rejected"].append({"id": it.id, "reason": "NOT_ALLOWED"})
             continue
@@ -171,7 +189,6 @@ def push_stock(body: PushIn, c: Ctx = Depends(stock_ctx), db: Session = Depends(
 
 @router.put("/quantities")
 def put_quantities(body: QuantitiesIn, c: Ctx = Depends(stock_ctx), db: Session = Depends(get_db)):
-    _stock_business(c)
     if not c.is_owner:
         raise HTTPException(403, {"code": "OWNER_ONLY", "message": "Only the Business Owner's phone can do this."})
     bid = c.biz.id
@@ -220,11 +237,18 @@ def admin_stock(business_id: str, db: Session = Depends(get_db)):
     q = db.query(BusinessStockQuantity).filter_by(business_id=bid).first()
     have = q.data if q else {}
     items = []
-    for r in db.query(BusinessStockItem).filter_by(business_id=bid):
-        d, n = r.data, have.get(r.item_id) or {}
+    biz = db.query(Business).filter(Business.id == bid).first()
+    if biz.business_type_code == "school_canteen":
+        from app.models import canteen as M
+        outlets = {str(o.id): o.name for o in db.query(M.CanteenOutlet).filter_by(business_id=bid).all()}
+        rows = [(d["id"], dict(d, name=f"{d['name']} ({outlets.get(d['outlet_id'], '?')})")) for d in CP.stock_items(db, bid)]
+    else:
+        rows = [(r.item_id, r.data) for r in db.query(BusinessStockItem).filter_by(business_id=bid)]
+    for item_id, d in rows:
+        n = have.get(item_id) or {}
         if d.get("active", True):
-            items.append({"id": r.item_id, "name": d.get("name"), "category": d.get("category"), "kind": d.get("kind"), "price": d.get("price"),
+            items.append({"id": item_id, "name": d.get("name"), "category": d.get("category"), "kind": d.get("kind"), "price": d.get("price"),
                           "reorder": d.get("reorder"), "quantity": None if d.get("kind") == "SERVICE" or not n else n.get("qty_m", 0) / 1000,
-                          "avg_cost": n.get("avg_cost"), "expiry": n.get("expiry")})
+                          "avg_cost": n.get("avg_cost"), "expiry": n.get("expiry") or d.get("catalogue_expiry")})
     waiting = db.query(BusinessStockLine).filter_by(business_id=bid, folded=False).count()
     return {"as_of": q.as_of.isoformat() if q else None, "waiting": waiting, "items": sorted(items, key=lambda x: (x["name"] or "").lower())}

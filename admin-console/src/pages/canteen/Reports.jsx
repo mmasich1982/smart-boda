@@ -9,7 +9,7 @@ import ReportTable from './ReportTable';
 
 export const REPORT_NAMES = [
   'sales-by-item', 'sales-by-category', 'sales-by-outlet', 'sales-by-user', 'best-sellers', 'slow-movers',
-  'stock-levels', 'stock-valuation', 'low-stock', 'expiring', 'expired', 'write-offs', 'stock-movements', 'variance',
+  'stock-levels', 'stock-valuation', 'low-stock', 'expiring', 'expired', 
   'wallet-liability', 'wallet-topups', 'wallet-statement', 'topup-cash-trail', 'low-balances', 'loyalty',
   'preorders', 'queries', 'profit', 'shift-closes', 'audit',
 ];

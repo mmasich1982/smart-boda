@@ -64,11 +64,6 @@ export const postOpeningBalance = (b, body) => post(`${base(b)}/wallet/opening-b
 
 // Stock
 export const getStockLevels = (b, outletId) => get(`${base(b)}/stock/levels`, { outlet_id: outletId });
-export const listStockCounts = (b, params) => get(`${base(b)}/stock/counts`, params);
-export const getStockCount = (b, id) => get(`${base(b)}/stock/counts/${id}`);
-export const createStockCount = (b, body) => post(`${base(b)}/stock/counts`, body);
-export const saveStockCountLines = (b, id, lines) => put(`${base(b)}/stock/counts/${id}/lines`, { lines });
-export const postStockCount = (b, id) => post(`${base(b)}/stock/counts/${id}/post`, {});
 
 // Notification delivery
 export const listOutbox = (b, params) => get(`${base(b)}/outbox`, params);

@@ -151,7 +151,9 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
     const p = await getProfile();
     if (!p || p.active === false) return [];
     const st = await getStock();
-    return Object.values(st.items).filter((i) => includeRemoved || i.active).map((i) => S.itemView(i, seesCosts(p))).sort((a, b) => a.name.localeCompare(b.name));
+    // a school canteen works one outlet at a time: each holds its own quantities
+    const outlet = p.business_type_code === 'school_canteen' ? await read(`canteen_outlet_v1:${BID}`, null) : null;
+    return Object.values(st.items).filter((i) => (includeRemoved || i.active) && (!outlet || i.outlet_id === outlet)).map((i) => S.itemView(i, seesCosts(p))).sort((a, b) => a.name.localeCompare(b.name));
   }
 
   async function itemHistory(itemId) {
@@ -187,6 +189,31 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
   const decideCount = (requestId, approve) => stockChange('count_stock', (st, meta, p) => {
     if (!isOwner(p)) rule('OWNER_ONLY', 'Only the Business Owner approves stock counts.');
     return S.decideCount(st, requestId, approve, meta);
+  });
+
+  // ---------------------------------------------------------------- the canteen sale (the sale itself is recorded by the canteen; only its stock is kept here)
+  /** Refuses a cart that cannot be sold from what THIS phone knows. `collecting`: the cart is an accepted pre-order, so its own reservation does not count against it. */
+  async function checkStockSale(lines, { collecting = false } = {}) {
+    const freed = collecting ? Object.fromEntries(lines.map((l) => [l.item_id, Math.round(Number(l.qty) * 1000)])) : {};
+    const st = await getStock();
+    return asRule(() => S.saleLines(st, lines, todayStr(), freed));
+  }
+  /** Takes a sale that has been accepted (or saved to send) out of stock. */
+  const takeStockSale = (ref, lines, { collecting = false } = {}) => oneAtATime(async () => {
+    const { me } = await ctx();
+    const st = await getStock();
+    if (st.moves.some((m) => m.ref === ref && m.type === 'SALE')) return;           // already taken: a retry
+    const known = lines.filter((l) => st.items[l.item_id]);
+    S.applyRecord(st, ref, 'SALE', known.map((l) => ({ item_id: l.item_id, qty: Number(l.qty) })), metaFor(me));
+    if (collecting) known.forEach((l) => { const i = st.items[l.item_id]; if (i.reserved_m) i.reserved_m = Math.max(0, i.reserved_m - Math.round(Number(l.qty) * 1000)); });
+    await saveStock(st);
+  });
+  /** A voided canteen sale: its goods go back. */
+  const returnStock = (ref) => oneAtATime(async () => {
+    const { me } = await ctx();
+    const st = await getStock();
+    if (st.moves.some((m) => m.ref === ref && m.type === 'VOID')) return;
+    if (asRule(() => S.reverseRecord(st, ref, metaFor(me)))) await saveStock(st);
   });
 
   /** What the screens need besides the items: how fresh the stock is, what is still to be sent, counts waiting, shortages. */
@@ -791,5 +818,5 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
     reportInputs, report, myTotals, homeToday, lipaCustomers, recordLipaPayment, supplierLipaList, recordSupplierPayment, purchaseSpent, canChange, correctRecord, voidRecord, transactions, buildStatement, closeDays, historyView, periodTotals, transactionsView, summariesInRange,
     listStatements, saveStatement, listRequests, requestStatement, mergeBundle, applyRequests, runRetention, clearAll,
     listNotifications, unreadNotificationCount, markNotificationsRead,
-    listItems, itemHistory, stockInfo, stockMovement, syncStock, decideCount, addItem, updateItem, receiveStock, writeOffStock, countStock };
+    listItems, itemHistory, checkStockSale, takeStockSale, returnStock, stockInfo, stockMovement, syncStock, decideCount, addItem, updateItem, receiveStock, writeOffStock, countStock };
 }

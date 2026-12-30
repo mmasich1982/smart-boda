@@ -50,12 +50,7 @@ export function RecordPurchaseScreen({ navigation }) {
   const { profile } = useBusinessProfile();
   const { tab, bar } = useSaleModeTabs(profile);
   if (tab === 'CALC') return <CalculatorPurchase navigation={navigation} bar={bar} />;
-  const canteen = !!profile && profile.business_type_code === 'school_canteen';
-  if (canteen && mayReceiveStock(profile)) {
-    const { CanteenReceiveStockScreen } = require('../canteen/CanteenStockScreens');
-    return <CanteenReceiveStockScreen navigation={navigation} tabs={bar} />;
-  }
-  if (!canteen && mayReceiveStock(profile)) return <ItemPurchase navigation={navigation} tabs={bar} profile={profile} />;
+  if (mayReceiveStock(profile)) return <ItemPurchase navigation={navigation} tabs={bar} profile={profile} />;
   return (
     <Screen>
       <BackLink label="← Purchases" onPress={() => navigation.navigate('BusinessPurchases')} />

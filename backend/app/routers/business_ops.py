@@ -138,7 +138,7 @@ def _clock(t):
 class Item(BaseModel):
     label: str = Field(default="", max_length=60)
     amount: float
-    item_id: Optional[str] = Field(default=None, max_length=64)    # a Stock / Items line also says which item, how many and at what price
+    item_id: Optional[str] = Field(default=None, max_length=80)    # a Stock / Items line also says which item, how many and at what price
     qty: Optional[float] = Field(default=None, gt=0, le=1_000_000)
     price: Optional[float] = Field(default=None, ge=0, le=100_000_000)
 

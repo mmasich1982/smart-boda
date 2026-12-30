@@ -9,7 +9,7 @@ import './canteen.css';
 
 const TABS = [
   ['items', 'Items'], ['categories', 'Categories'], ['units', 'Units'], ['suppliers', 'Suppliers'],
-  ['price-list', 'Price List'], ['stock-count', 'Stock Count'], ['students', 'Students'], ['wallet', 'Wallet'],
+  ['price-list', 'Price List'], ['students', 'Students'], ['wallet', 'Wallet'],
   ['settings', 'Outlets & Settings'], ['notifications', 'Notification Delivery'], ['reports', 'Reports'], ['integrations', 'Integration Clients'],
 ];
 

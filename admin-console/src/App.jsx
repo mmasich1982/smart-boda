@@ -33,7 +33,6 @@ import CanteenCategories from './pages/canteen/Categories';
 import CanteenUnits from './pages/canteen/Units';
 import CanteenSuppliers from './pages/canteen/Suppliers';
 import CanteenPriceList from './pages/canteen/PriceList';
-import CanteenStockCount from './pages/canteen/StockCount';
 import CanteenStudents from './pages/canteen/Students';
 import CanteenWallet from './pages/canteen/Wallet';
 import CanteenOutletsSettings from './pages/canteen/OutletsSettings';
@@ -365,7 +364,6 @@ function AppRoutes() {
         <Route path="units" element={<CanteenUnits />} />
         <Route path="suppliers" element={<CanteenSuppliers />} />
         <Route path="price-list" element={<CanteenPriceList />} />
-        <Route path="stock-count" element={<CanteenStockCount />} />
         <Route path="students" element={<CanteenStudents />} />
         <Route path="wallet" element={<CanteenWallet />} />
         <Route path="settings" element={<CanteenOutletsSettings />} />

@@ -84,7 +84,7 @@ export default function BusinessTilePermissions() {
                   </tbody>
                 </table>
               </div>)}
-            {b.sale_mode && b.sale_mode !== 'CALCULATOR' && b.business_type_code !== 'school_canteen' && <StockView business={b} />}
+            {b.sale_mode && b.sale_mode !== 'CALCULATOR' && <StockView business={b} />}
           </div>);
       })}
       {res.loading && <p className="muted">Loading…</p>}

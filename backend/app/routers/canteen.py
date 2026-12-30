@@ -114,50 +114,6 @@ class RedeemBody(BaseModel):
     points: int
 
 
-class StockLine(BaseModel):
-    item_id: str
-    qty: float
-    unit_cost: Optional[float] = None
-
-
-class ReceiveBody(BaseModel):
-    client_id: str = Field(min_length=6, max_length=64)
-    outlet_id: str
-    supplier_id: Optional[str] = None
-    lines: List[StockLine]
-    expiry_date: Optional[date] = None
-
-
-class WriteoffBody(BaseModel):
-    client_id: str = Field(min_length=6, max_length=64)
-    outlet_id: str
-    item_id: str
-    qty: float
-    reason: str
-
-
-class TransferBody(BaseModel):
-    client_id: str = Field(min_length=6, max_length=64)
-    from_outlet_id: str
-    to_outlet_id: str
-    lines: List[StockLine]
-
-
-class CountBody(BaseModel):
-    outlet_id: str
-    opening_stock: bool = False
-
-
-class CountLine(BaseModel):
-    item_id: str
-    counted_qty: float
-    unit_cost: Optional[float] = None
-
-
-class CountLinesBody(BaseModel):
-    lines: List[CountLine]
-
-
 class PreorderBody(BaseModel):
     client_id: str = Field(min_length=6, max_length=64)
     outlet_id: str
@@ -368,42 +324,11 @@ def build(prefix: str, scope_dep, admin: bool, tag: str) -> APIRouter:
         st = K.student_of(s.db, s.bid, student_id)
         return {"balance": float(st.wallet_balance), "held": float(st.held_amount), "points": st.loyalty_points, "txns": P.wallet_rows(s.db, st)}
 
-    # ----------------------------------------------------------------------------- stock (read; counts and opening stock)
+    # ----------------------------------------------------------------------------- stock (read only: it is kept on the phones)
     @r.get("/stock/levels")
     def stock_levels(outlet_id: Optional[str] = None, s: Scope = D):
         out = RP.run(s.db, s.bid, "stock-levels", outlet_id)
         return out if _sees_costs(s) else TP.without_costs(out)
-
-    @r.post("/stock/counts")
-    def count_create(body: CountBody, s: Scope = D):
-        c = S.create_count(s.db, s.bid, s.bu, body.outlet_id, s.actor, body.opening_stock)
-        return {"id": str(c.id), "status": c.status, "opening_stock": c.opening_stock}
-
-    @r.get("/stock/counts")
-    def counts(outlet_id: Optional[str] = None, s: Scope = D):
-        q = s.db.query(M.CanteenStockCount).filter_by(business_id=s.bid)
-        if outlet_id:
-            q = q.filter_by(outlet_id=outlet_id)
-        return [{"id": str(c.id), "outlet_id": str(c.outlet_id), "status": c.status, "opening_stock": c.opening_stock, "created_by": c.created_by, "created_at": c.created_at.isoformat() if c.created_at else None}
-                for c in q.order_by(M.CanteenStockCount.created_at.desc()).limit(50).all()]
-
-    @r.get("/stock/counts/{count_id}")
-    def count_get(count_id: str, s: Scope = D):
-        c = s.db.query(M.CanteenStockCount).filter_by(id=count_id, business_id=s.bid).first()
-        if not c:
-            raise K.CanteenError("NOT_FOUND", "Count not found.", 404)
-        costs = _sees_costs(s)
-        return {"id": str(c.id), "status": c.status, "opening_stock": c.opening_stock, "outlet_id": str(c.outlet_id),
-                "lines": [{"item_id": str(l.item_id), "counted_qty": float(l.counted_qty) if l.counted_qty is not None else None, "unit_cost": float(l.unit_cost) if costs and l.unit_cost is not None else None}
-                          for l in s.db.query(M.CanteenStockCountLine).filter_by(count_id=c.id).all()]}
-
-    @r.put("/stock/counts/{count_id}/lines")
-    def count_lines(count_id: str, body: CountLinesBody, s: Scope = D):
-        return {"entered": S.enter_lines(s.db, s.bid, count_id, [l.model_dump() for l in body.lines], s.actor)}
-
-    @r.post("/stock/counts/{count_id}/post")
-    def count_post(count_id: str, s: Scope = D):
-        return S.post_count(s.db, s.bid, count_id, s.actor)
 
     # ----------------------------------------------------------------------------- wallet view and audit (shared)
     @r.get("/outbox")
@@ -510,30 +435,6 @@ def build(prefix: str, scope_dep, admin: bool, tag: str) -> APIRouter:
     def redeem(student_id: str, body: RedeemBody, s: Scope = D):
         return CS.redeem_points(s.db, s.bid, student_id, body.points, body.client_id, s.actor)
 
-    @r.post("/stock/receive")
-    def receive(body: ReceiveBody, s: Scope = D):
-        return S.receive(s.db, s.bid, s.bu, body.model_dump(), s.actor)
-
-    @r.post("/stock/writeoff")
-    def writeoff(body: WriteoffBody, s: Scope = D):
-        return S.write_off(s.db, s.bid, s.bu, body.model_dump(), s.actor)
-
-    @r.post("/stock/transfer")
-    def transfer(body: TransferBody, s: Scope = D):
-        return S.transfer(s.db, s.bid, body.model_dump(), s.actor)
-
-    @r.get("/stock/ledger")
-    def ledger(outlet_id: Optional[str] = None, item_id: Optional[str] = None, s: Scope = D):
-        if not s.actor.is_owner:
-            raise K.CanteenError("OWNER_ONLY", "Only the Owner can open the stock ledger.", 403)
-        q = s.db.query(M.CanteenStockLedger).filter_by(business_id=s.bid)
-        if outlet_id:
-            q = q.filter_by(outlet_id=outlet_id)
-        if item_id:
-            q = q.filter_by(item_id=item_id)
-        return [{"at": l.created_at.isoformat(), "outlet_id": str(l.outlet_id), "item_id": str(l.item_id), "kind": l.kind, "qty": float(l.qty), "unit_cost": float(l.unit_cost), "qty_after": float(l.qty_after),
-                 "by": l.actor_name, "note": l.note} for l in q.order_by(M.CanteenStockLedger.created_at.desc()).limit(300).all()]
-
     @r.post("/preorders")
     def preorder(body: PreorderBody, s: Scope = D):
         _need_sell(s)
@@ -550,7 +451,12 @@ def build(prefix: str, scope_dep, admin: bool, tag: str) -> APIRouter:
             q = q.filter_by(status=status.upper())
         names = {x.id: x.full_name for x in s.db.query(M.CanteenStudent).filter_by(business_id=s.bid).all()}
         return [{"id": str(p.id), "collection_no": p.collection_no, "student_id": str(p.student_id), "student": names.get(p.student_id), "ordered_by": p.ordered_by_name, "pickup_day": p.pickup_day.isoformat(),
-                 "status": p.status, "total": float(p.total), "lines": p.lines, "source": p.source} for p in q.order_by(M.CanteenPreorder.pickup_day, M.CanteenPreorder.collection_no).limit(300).all()]
+                 "status": p.status, "total": float(p.total), "lines": p.lines, "source": p.source, "accepted": p.accepted_at is not None} for p in q.order_by(M.CanteenPreorder.pickup_day, M.CanteenPreorder.collection_no).limit(300).all()]
+
+    @r.post("/preorders/{preorder_id}/accept")
+    def preorder_accept(preorder_id: str, s: Scope = D):
+        _need_sell(s)
+        return CS.accept_preorder(s.db, s.bid, s.bu, preorder_id, s.actor)
 
     @r.post("/preorders/{preorder_id}/collect")
     def preorder_collect(preorder_id: str, s: Scope = D):

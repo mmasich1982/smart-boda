@@ -8,9 +8,9 @@ import { useLoad } from '../../hooks/useCanteen';
 import { asList } from '../../utils/canteenRules';
 import FamilyFrame from '../family/FamilyFrame';
 import ParentHome, { PARENT_TILES } from './ParentHome';
-import { PurchasesScreen, WalletLedgerScreen, PaymentsScreen, PreOrdersScreen, LoyaltyScreen, StatementScreen, LimitsScreen, MyQueriesScreen, AlertsScreen } from './ParentSections';
+import { PurchasesScreen, WalletLedgerScreen, PaymentsScreen, PreOrdersScreen, LoyaltyScreen, StatementScreen, LimitsScreen, MyQueriesScreen, AlertsScreen, MenuScreen } from './ParentSections';
 
-const SCREENS = { purchases: PurchasesScreen, ledger: WalletLedgerScreen, payments: PaymentsScreen, preorders: PreOrdersScreen, loyalty: LoyaltyScreen, statement: StatementScreen, limits: LimitsScreen, queries: MyQueriesScreen, alerts: AlertsScreen };
+const SCREENS = { menu: MenuScreen, purchases: PurchasesScreen, ledger: WalletLedgerScreen, payments: PaymentsScreen, preorders: PreOrdersScreen, loyalty: LoyaltyScreen, statement: StatementScreen, limits: LimitsScreen, queries: MyQueriesScreen, alerts: AlertsScreen };
 
 export default function ParentNavigator({ client, signOut }) {
   const { t } = useCT();

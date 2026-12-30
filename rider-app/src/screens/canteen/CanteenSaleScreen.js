@@ -1,5 +1,6 @@
 // rider-app/src/screens/canteen/CanteenSaleScreen.js
 // SMART BIZNA RELEASE 5.0 (School Canteen): SELL. The 12-picture grid (11 products + More Options), the cart, the student picker, the payment method and Charge.
+//   * RELEASE 5.5 build 2: quantities are this phone's stock; a sale is checked against it and then taken out of it.
 //   * Online: POST /canteen/sales (prices come from the server price list). Cash, M-Pesa, Card and Lipa Later that cannot reach the server are SAVED on the phone and
 //     queued (same client_id, so a retry can never apply twice); the receipt then shows a local reference until the server gives the receipt number.
 //   * Wallet is ONLINE ONLY: it is greyed with the reason when the phone is offline or no student is chosen, and never queued.
@@ -22,6 +23,9 @@ import { cartAdd, cartRemove, cartTotal, toSaleLines, localGrid, gridSlots, meth
 import { defaultDueDate } from '../../utils/businessFormat';
 import { CanteenRuleError } from '../../offline/canteenStore';
 import { offlineSalesFor } from '../../offline/canteenRepository';
+import store, { BusinessRuleError } from '../../offline/businessRepository';
+import { useCanteenStock } from '../../hooks/useCanteenStock';
+import StockAsOf from '../business/stock/StockAsOf';
 
 const EMPTY = { lines: [], pm: 'CASH', student: null, lipaName: '', lipaPhone: '', lipaDue: '' };
 
@@ -36,6 +40,7 @@ export default function CanteenSaleScreen({ navigation, tabs = null }) {
   const attempt = useRef(null);
   const brand = brandForLevel(c.outlet && c.outlet.level);
   const outletId = c.outlet && c.outlet.id;
+  const stock = useCanteenStock(c);
 
   const grid = useLoad(async () => {
     if (!c.boot) return null;
@@ -59,25 +64,31 @@ export default function CanteenSaleScreen({ navigation, tabs = null }) {
     if (!attempt.current) attempt.current = `csale-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     const clientId = attempt.current;
     const lipa = { name: d.lipaName, phone: d.lipaPhone, due: d.lipaDue || defaultDueDate() };
-    const finish = (rec) => { attempt.current = null; draft.clear(); navigation.navigate('CanteenReceipt', { receipt: { ...rec, lines: d.lines, payment_method: d.pm, student_name: d.student && d.student.full_name, at: rec.at || new Date().toISOString() } }); };
+    const sold = stock.lines(d.lines);
+    const finish = async (rec) => {
+      try { await store.takeStockSale(clientId, sold); } catch { /* the sale stands; a count corrects the stock */ }
+      attempt.current = null; draft.clear(); navigation.navigate('CanteenReceipt', { receipt: { ...rec, lines: d.lines, payment_method: d.pm, student_name: d.student && d.student.full_name, at: rec.at || new Date().toISOString() } });
+    };
     try {
+      await store.checkStockSale(sold);              // nothing is sent or saved when this phone knows there is not enough
       let sent = false;
       if (c.online) {
         if (d.pm === 'LIPA_LATER') validateLipa(lipa);
         const body = { client_id: clientId, business_id: c.businessId, outlet_id: outletId, trading_at: new Date().toISOString(), payment_method: d.pm, lines: toSaleLines(d.lines) };
         if (d.student) body.student_id = d.student.id;
         if (d.pm === 'LIPA_LATER') { body.customer_name = lipa.name.trim(); body.customer_phone = lipa.phone.replace(/[\s-]/g, ''); body.due_date = lipa.due; }
-        try { const r = await c.client.post('/sales', body); sent = true; finish({ ...r, total: r.total != null ? r.total : total }); }
+        try { const r = await c.client.post('/sales', body); sent = true; await finish({ ...r, total: r.total != null ? r.total : total }); }
         catch (e) { if (!e.network) throw e; }
       }
       if (!sent) {
         if (d.pm === 'WALLET') { setMsg({ tone: 'red', text: t('sale.wallet_offline') }); return; }
         const rec = await c.store.queueSale({ outletId, lines: d.lines, paymentMethod: d.pm, studentId: d.student && d.student.id, lipa, clientId });
-        finish({ client_id: rec.client_id, local_ref: rec.local_ref, total: rec.total, offline: true, at: rec.at });
+        await finish({ client_id: rec.client_id, local_ref: rec.local_ref, total: rec.total, offline: true, at: rec.at });
       }
     } catch (e) {
       attempt.current = null;
-      setMsg({ tone: 'red', text: e instanceof CanteenRuleError ? ruleText(t, e) : errMsg(t, e) });
+      setMsg({ tone: 'red', text: e instanceof CanteenRuleError ? ruleText(t, e) : e instanceof BusinessRuleError ? e.message : errMsg(t, e) });
+      stock.reload();
     } finally { setBusy(false); }
   };
 
@@ -87,9 +98,10 @@ export default function CanteenSaleScreen({ navigation, tabs = null }) {
       <BrandBar level={c.outlet && c.outlet.level} title={t('sale.title')} sub={c.outlet ? c.outlet.name : ''} />
       {tabs}
       <OfflineNote online={c.online} t={t} />
+      <StockAsOf info={stock.info} />
       <LoadState loading={c.loading || grid.loading} error={c.error || grid.error} t={t} onRetry={c.reload} hasData={!!(grid.data && c.boot)}>
         {grid.data ? (
-          <ProductGrid slots={gridSlots(grid.data.tiles)} categories={c.boot && c.boot.categories} client={c.client} inCart={inCart} onAdd={add} t={t} accent={brand.primary}
+          <ProductGrid slots={gridSlots(grid.data.tiles.map(stock.withQty))} categories={c.boot && c.boot.categories} client={c.client} inCart={inCart} onAdd={add} t={t} accent={brand.primary}
             onMore={() => navigation.navigate('CanteenSaleMore')} />
         ) : null}
       </LoadState>

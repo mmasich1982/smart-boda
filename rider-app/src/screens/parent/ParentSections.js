@@ -6,6 +6,7 @@ import { View } from 'react-native';
 import { Hint } from '../business/BizUI';
 import { WalletPanel, PaymentsPanel, PreordersPanel, LoyaltyPanel, AlertsPanel } from '../family/FamilyPanels';
 import { PurchasesPanel, LimitsPanel, StatementPanel, ParentQueries } from '../family/ParentPanels';
+import MenuView from '../family/MenuView';
 
 const base = (child) => `/children/${child.student_id}`;
 
@@ -13,6 +14,7 @@ export const PurchasesScreen = ({ client, child, t }) => <PurchasesPanel client=
 export const WalletLedgerScreen = ({ client, child, t }) => <WalletPanel client={client} path={`${base(child)}/wallet`} t={t} />;
 export const PaymentsScreen = ({ client, child, t }) => <PaymentsPanel client={client} path={`${base(child)}/payments`} t={t} />;
 export const PreOrdersScreen = ({ client, child, t }) => <PreordersPanel client={client} path={`${base(child)}/preorders`} t={t} />;
+export const MenuScreen = ({ client, child, t }) => <MenuView client={client} path={`${base(child)}/menu`} t={t} />;
 export const LoyaltyScreen = ({ client, child, t }) => <LoyaltyPanel client={client} path={`${base(child)}/loyalty`} t={t} />;
 export const StatementScreen = ({ client, child, t }) => <StatementPanel client={client} child={child} t={t} />;
 export const LimitsScreen = ({ child, t }) => <LimitsPanel child={child} t={t} />;

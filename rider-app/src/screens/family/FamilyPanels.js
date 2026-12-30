@@ -107,7 +107,7 @@ export function PreorderList({ rows, t, onCancel, busy }) {
             <Row k={`${t('pre.collection_no')} ${p.collection_no || ''}`} v={kes(p.total)} bold />
             <Hint>{t('pre.pickup_day')}: {p.pickup_day || ''}{p.ordered_by ? ` · ${t('pre.ordered_by')}: ${p.ordered_by}` : ''}</Hint>
             {(p.items || p.lines || []).map((l, i) => <Hint key={`${l.item_id || l.name}-${i}`}>{l.name || l.item_name} × {l.qty}{l.unit_price != null ? ` · ${kes(l.unit_price)}` : ''}</Hint>)}
-            <Badge text={codeLabel(t, 'pstatus', status)} tone={status === 'HELD' ? 'amber' : status === 'COLLECTED' ? 'green' : 'soft'} />
+            <Badge text={status === 'HELD' && p.accepted !== undefined ? (p.accepted ? 'Accepted' : 'Requested') : codeLabel(t, 'pstatus', status)} tone={status === 'HELD' ? 'amber' : status === 'COLLECTED' ? 'green' : 'soft'} />
             {onCancel && status === 'HELD' ? <Btn label={t('fam.cancel_preorder')} kind="ghost" small onPress={() => onCancel(p)} disabled={busy} style={{ marginTop: 8 }} /> : null}
           </Card>
         );

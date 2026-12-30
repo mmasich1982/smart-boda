@@ -122,6 +122,13 @@ def p_preorders(student_id: str, g: M.CanteenGuardian = Depends(guardian), db: S
     return P.preorders(db, P.child_of(db, g, student_id))
 
 
+@parent_router.get("/children/{student_id}/menu")
+def p_menu(student_id: str, outlet_id: Optional[str] = None, q: Optional[str] = None, category_id: Optional[str] = None, page: int = 1, g: M.CanteenGuardian = Depends(guardian), db: Session = Depends(get_db)):
+    """View only: what the child's canteen sells and how much was there at the "as of" time. Parents do not order."""
+    st = P.child_of(db, g, student_id)
+    return P.menu(db, st.business_id, _outlet(db, st, outlet_id), q, category_id, page)
+
+
 @parent_router.get("/children/{student_id}/loyalty")
 def p_loyalty(student_id: str, g: M.CanteenGuardian = Depends(guardian), db: Session = Depends(get_db)):
     return P.loyalty(db, P.child_of(db, g, student_id))
@@ -180,8 +187,7 @@ def _outlet(db, st, outlet_id):
 
 @student_router.get("/menu")
 def s_menu(outlet_id: Optional[str] = None, q: Optional[str] = None, category_id: Optional[str] = None, page: int = 1, st: M.CanteenStudent = Depends(student_user), db: Session = Depends(get_db)):
-    o = _outlet(db, st, outlet_id)
-    return dict(C.search(db, st.business_id, o, R.eat_day(K.now()), q, category_id, page, 20, image_base="/student/v1/images"), outlet_id=str(o.id))
+    return P.menu(db, st.business_id, _outlet(db, st, outlet_id), q, category_id, page, image_base="/student/v1/images")
 
 
 @student_router.get("/images/{item_id}/{size}.webp")

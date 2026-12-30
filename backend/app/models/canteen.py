@@ -417,6 +417,7 @@ class CanteenPreorder(Base):
     ordered_by_name = Column(String(80))                             # the fellow student / messenger who placed it on the student's behalf
     source = Column(String(10), nullable=False, default="STAFF")     # STAFF | STUDENT_APP
     pickup_day = Column(Date, nullable=False)
+    accepted_at = Column(DateTime(timezone=True))                    # RELEASE 5.5 build 2 step 4: a seller's phone accepted it; the quantity is reserved
     lines = Column(JSONB, nullable=False, default=list)              # [{item_id, name, qty, unit_price}]
     total = Column(Numeric(14, 2), nullable=False)
     status = Column(String(10), nullable=False, default="HELD")      # HELD | COLLECTED | CANCELLED | RELEASED

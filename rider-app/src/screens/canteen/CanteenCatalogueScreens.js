@@ -8,7 +8,7 @@ import { useCT } from '../../hooks/useCanteenText';
 
 export function CanteenItemsHubScreen({ navigation }) {
   const { t } = useCT();
-  const rows = [['hub.units', 'CanteenUnits'], ['hub.categories', 'CanteenCategories'], ['hub.items', 'CanteenItems'], ['hub.prices', 'CanteenPriceList'], ['hub.count', 'CanteenStockCount']];
+  const rows = [['hub.units', 'CanteenUnits'], ['hub.categories', 'CanteenCategories'], ['hub.items', 'CanteenItems'], ['hub.prices', 'CanteenPriceList']];
   return (
     <Screen>
       <BackLink onPress={() => navigation.navigate('BusinessHome')} label={`← ${t('common.home')}`} />

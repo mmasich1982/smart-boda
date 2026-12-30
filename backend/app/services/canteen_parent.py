@@ -11,7 +11,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models import canteen as M
-from app.services import canteen_core as K, canteen_rules as R, canteen_catalog as C
+from app.services import canteen_core as K, canteen_rules as R, canteen_catalog as C, canteen_copy as CP
 
 TOKEN_DAYS = 30
 MAX_TRIES, LOCK_MIN = 5, 15
@@ -177,7 +177,7 @@ def payments(db, st, frm=None, to=None, page=1):
 
 
 def preorders(db: Session, st: M.CanteenStudent) -> list:
-    return [{"preorder_id": str(p.id), "collection_no": p.collection_no, "pickup_day": p.pickup_day.isoformat(), "status": p.status, "total": float(p.total), "ordered_by": p.ordered_by_name, "items": p.lines}
+    return [{"preorder_id": str(p.id), "collection_no": p.collection_no, "pickup_day": p.pickup_day.isoformat(), "status": p.status, "total": float(p.total), "ordered_by": p.ordered_by_name, "items": p.lines, "accepted": p.accepted_at is not None}
             for p in db.query(M.CanteenPreorder).filter_by(student_id=st.id).order_by(M.CanteenPreorder.pickup_day.desc()).limit(50).all()]
 
 
@@ -250,3 +250,17 @@ def statement_pdf(db: Session, st: M.CanteenStudent, frm, to) -> bytes:
     doc.build([Paragraph(f"{card['school'] or 'School canteen'}: wallet statement", ss["Title"]), Paragraph(f"{st.full_name} ({st.admission_no}) &nbsp; Period: {frm or 'start'} to {to or 'today'}", ss["Normal"]),
                Paragraph(f"Balance now: KSh {card['balance']:,.2f} &nbsp; Held for pre-orders: KSh {card['held']:,.2f}", ss["Normal"]), Spacer(1, 12), t])
     return buf.getvalue()
+
+
+def menu(db: Session, business_id, outlet, q=None, category_id=None, page=1, image_base=None) -> dict:
+    """What a parent or student is shown: items, SELLING prices and the quantities of the copy the Owner's phone last sent, with its time. Never a buying price or cost.
+    The quantity is None when no copy has arrived yet; what is held for accepted pre-orders is taken off."""
+    out = C.search(db, business_id, outlet, R.eat_day(K.now()), q, category_id, page, 20, image_base=image_base)
+    known = {str(v.item_id): v for v in CP.levels(db, business_id, outlet.id)}
+    held = CP.reserved(db, business_id)
+    for i in out["items"]:
+        v = known.get(i["id"])
+        i["qty"] = None if v is None else max(0.0, float(v.qty) - held.get(CP.key(outlet.id, i["id"]), 0) / 1000)
+        for hidden in ("stock_state", "reorder_level", "reorder_qty", "supplier_prices", "prices", "note", "pinned_outlets"):
+            i.pop(hidden, None)
+    return dict(out, outlet_id=str(outlet.id), outlet=outlet.name, as_of=CP.as_of(db, business_id))

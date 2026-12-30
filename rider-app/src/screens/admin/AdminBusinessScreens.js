@@ -369,7 +369,7 @@ export function TilePermissionsScreen({ navigation }) {
               </View>
             ))}
             {!sellers.length ? <Hint>No Sales/Service Persons in this business yet.</Hint> : null}
-            {b.sale_mode && b.sale_mode !== 'CALCULATOR' && b.business_type_code !== 'school_canteen' ? <AdminStockView business={b} /> : null}
+            {b.sale_mode && b.sale_mode !== 'CALCULATOR' ? <AdminStockView business={b} /> : null}
           </Card>
         );
       })}

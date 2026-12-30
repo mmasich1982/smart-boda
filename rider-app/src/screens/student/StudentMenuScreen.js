@@ -9,7 +9,7 @@ import CanteenImage from '../../components/canteen/CanteenImage';
 import { useLoad } from '../../hooks/useCanteen';
 import { asList, cartAdd, cartCount } from '../../utils/canteenRules';
 import { brandForLevel } from '../../theme/canteenBrand';
-import { kes } from '../../utils/businessFormat';
+import { kes, fmtDateTime } from '../../utils/businessFormat';
 
 export default function StudentMenuScreen({ client, level, cart, setCart, onOutlet, onOpenCart, t }) {
   const [text, setText] = useState('');
@@ -43,6 +43,7 @@ export default function StudentMenuScreen({ client, level, cart, setCart, onOutl
       ) : null}
       {cartCount(cart) > 0 ? <Btn label={`${t('student.t_preorder')} (${cartCount(cart)})`} kind="dark" small onPress={onOpenCart} style={{ marginBottom: 10 }} /> : null}
       <LoadState loading={res.loading} error={res.error} t={t} onRetry={res.reload} hasData={!!d} empty={!!d && !items.length} emptyText={t('sale.no_items')}>
+        {d && d.as_of ? <Hint>Stock as of {fmtDateTime(d.as_of)}</Hint> : null}
         {items.map((it) => {
           const out = it.qty != null && Number(it.qty) <= 0;
           const n = inCart(it.id);
@@ -54,6 +55,7 @@ export default function StudentMenuScreen({ client, level, cart, setCart, onOutl
                   <Text style={{ fontSize: 15.5, fontWeight: '800', color: C.ink }}>{it.name}</Text>
                   <Text style={{ fontSize: 15, fontWeight: '800', color: b.primary }}>{kes(it.price)}</Text>
                   <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+                    {!out && it.qty != null ? <Badge text={`${it.qty} available`} tone="soft" /> : null}
                     {out ? <Badge text={t('sale.out')} tone="red" /> : null}
                     {it.expired ? <Badge text={t('menu.expired')} tone="red" /> : null}
                     {n > 0 ? <Badge text={`${t('menu.in_preorder')}: ${n}`} tone="green" /> : null}

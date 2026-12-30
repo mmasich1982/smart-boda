@@ -17,7 +17,8 @@ export default function ItemsScreen({ navigation, route }) {
   const { data, reload } = useBizData(() => store.listItems(), [profile && profile.business_id]);
   const { data: info, reload: reloadInfo } = useBizData(() => store.stockInfo(), [profile && profile.business_id]);
   const items = data || [];
-  const canEdit = mayDo(profile, 'items_prices');
+  const canteen = !!profile && profile.business_type_code === 'school_canteen';
+  const canEdit = mayDo(profile, 'items_prices') && !canteen;          // a canteen adds and prices items in its own catalogue screens
   const purpose = route && route.params ? route.params.purpose : undefined;
   const decide = async (id, ok) => {
     try { await store.decideCount(id, ok); } catch (e) { Alert.alert('Stock count', e instanceof BusinessRuleError ? e.message : 'We could not save this. Please try again.'); }
@@ -26,7 +27,7 @@ export default function ItemsScreen({ navigation, route }) {
   return (
     <Screen>
       <BackLink onPress={() => navigation.navigate('BusinessHome')} />
-      <Title>{purpose === 'receive' ? 'Receive Stock' : purpose === 'writeoff' ? 'Write-off' : 'Items & Stock'}</Title>
+      <Title>{purpose === 'receive' ? 'Receive Stock' : purpose === 'writeoff' ? 'Write-off' : purpose === 'count' ? 'Stock Count' : 'Items & Stock'}</Title>
       <Sub>{purpose ? 'Tap the item.' : 'What you sell, its price and how many are left.'}</Sub>
       <StockAsOf info={info} />
       {info && info.refused ? <Banner tone="red" text={`${info.refused} stock change${info.refused === 1 ? ' was' : 's were'} not accepted because you no longer have that permission.`} /> : null}

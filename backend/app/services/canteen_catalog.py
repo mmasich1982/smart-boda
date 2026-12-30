@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models import canteen as M
-from app.services import canteen_core as K, canteen_rules as R, canteen_image as IMG, catalogue as CAT   # RELEASE 5.5: catalogue = the one shared picture per product
+from app.services import canteen_core as K, canteen_rules as R, canteen_image as IMG, catalogue as CAT, canteen_copy as CP   # RELEASE 5.5: catalogue = the one shared picture per product
 
 # The starter catalogue (27 products from the school's own list). NO prices and NO pictures: the school sets prices, and packshots are supplied separately (white background).
 # Mountain Dew and the Schweppes range are University-only (audience UNIVERSITY); everything else is for both. Names marked ? are to be confirmed with the school.
@@ -201,7 +201,7 @@ def list_items(db: Session, business_id, outlet=None):
         CAT.convert_legacy(db, business_id, limit=40)
         fps = CAT.fingerprints_for_business(db, business_id)
     prices = {p.item_id: p.selling_price for p in db.query(M.CanteenItemPrice).filter_by(outlet_id=outlet.id).all()} if outlet else {}
-    levels = {v.item_id: v.qty for v in db.query(M.CanteenStockLevel).filter_by(outlet_id=outlet.id).all()} if outlet else {}
+    levels = {v.item_id: v.qty for v in CP.levels(db, business_id, outlet.id)} if outlet else {}
     out = []
     for it in items:
         if outlet and not R.audience_ok(it.audience, outlet.level):

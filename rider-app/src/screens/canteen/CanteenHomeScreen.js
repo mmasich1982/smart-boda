@@ -16,6 +16,9 @@ import { canteenTiles, isOwner } from '../../utils/canteenRules';
 import { offlineSalesFor } from '../../offline/canteenRepository';
 import { performLogout } from '../../offline/logout';
 import { confirmAction } from '../../utils/confirmDialog';
+import { useCanteenStock } from '../../hooks/useCanteenStock';
+import { stockNotices } from '../../offline/stockEngine';
+import { eatDateString } from '../../offline/businessReportUtils';
 
 function Tile({ icon, label, onPress, accent }) {
   return (
@@ -37,6 +40,12 @@ export default function CanteenHomeScreen({ navigation }) {
   const owner = isOwner(c.profile);
   const multi = businesses.filter((b) => b.role === 'OWNER').length > 1;
   const tiles = canteenTiles(c.profile, c.perm);
+  // reorder and expiry notices are worked out here, from the stock on this phone
+  const stock = useCanteenStock(c);
+  const notes = owner ? stockNotices(stock.items.filter((i) => c.outlet && i.outlet_id === c.outlet.id), eatDateString(Date.now())) : null;
+  const names = (list) => `${list.slice(0, 6).join(', ')}${list.length > 6 ? ` and ${list.length - 6} more` : ''}`;
+  const waitingCounts = (stock.info && stock.info.pending.length) || 0;
+  const short = (stock.info && stock.info.shortages.length) || 0;
   const logout = async () => {
     const yes = await confirmAction({ title: t('home.logout'), message: t('home.logout_q'), confirmText: t('home.logout') });
     if (!yes) return;
@@ -54,6 +63,11 @@ export default function CanteenHomeScreen({ navigation }) {
       <OfflineNote online={c.online} t={t} />
       {c.fromCache && c.online ? <Banner tone="amber" text={t('home.cached')} /> : null}
       {waiting.data ? <Banner tone="amber" text={`${waiting.data} ${t('sale.waiting')}`} onPress={() => go('CanteenReceipt', { list: true })} /> : null}
+      {owner && waitingCounts ? <Banner tone="amber" text={`${waitingCounts} stock count${waitingCounts === 1 ? '' : 's'} to approve`} onPress={() => go('CanteenStockCount')} /> : null}
+      {owner && short ? <Banner tone="red" text={`${short} item${short === 1 ? ' was' : 's were'} sold beyond the stock. Count to correct.`} onPress={() => go('CanteenStockCount')} /> : null}
+      {notes && notes.low.length ? <Banner tone="amber" text={`Running low: ${names(notes.low)}`} /> : null}
+      {notes && notes.expired.length ? <Banner tone="red" text={`Expired: ${names(notes.expired)}`} /> : null}
+      {notes && notes.expiring.length ? <Banner tone="amber" text={`Expiring within 14 days: ${names(notes.expiring)}`} /> : null}
       <LoadState loading={c.loading} error={c.error} t={t} onRetry={c.reload} hasData={!!c.boot}>
         <Sub>{t('home.students_count')}: {c.boot ? c.boot.students_count : 0}</Sub>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' }}>

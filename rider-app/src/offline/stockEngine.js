@@ -16,6 +16,8 @@ const clean = (v, n) => String(v || '').trim().replace(/\s+/g, ' ').slice(0, n);
 export const qtyOf = (item) => (item.qty_m || 0) / 1000;
 export const qtyText = (qtyM) => String(qtyM / 1000);
 export const isService = (item) => item.kind === 'SERVICE';
+/** What can still be sold: what is on the shelf less what is held for accepted pre-orders (thousandths). */
+export const availableM = (item) => item.qty_m - (item.reserved_m || 0);
 export const isExpired = (item, today) => !isService(item) && !!item.expiry && item.expiry < today;      // sellable ON its expiry date, not after
 
 /** A typed quantity as whole thousandths. Goods are whole units; measured goods take up to 3 decimals. */
@@ -149,7 +151,7 @@ export function decideCount(stock, requestId, approve, meta) {
 }
 
 /** Turns what is in the cart [{item_id, qty, price?}] into record lines and refuses anything that cannot be sold. Nothing is changed. */
-export function saleLines(stock, cart, today) {
+export function saleLines(stock, cart, today, freed = {}) {          // freed: held quantities this sale itself collects
   if (!cart || !cart.length) fail('NO_AMOUNT', 'Add at least one item.');
   const wanted = new Map();
   const lines = cart.map((c) => {
@@ -159,8 +161,9 @@ export function saleLines(stock, cart, today) {
     if (!isService(item)) {
       if (isExpired(item, today)) fail('EXPIRED', `${item.name} has expired and cannot be sold.`);
       wanted.set(item.id, (wanted.get(item.id) || 0) + q);
-      if (item.qty_m <= 0) fail('OUT_OF_STOCK', `${item.name} is out of stock.`);
-      if (wanted.get(item.id) > item.qty_m) fail('NOT_ENOUGH', `Only ${qtyText(item.qty_m)} of ${item.name} in stock.`);
+      const free = availableM(item) + (freed[item.id] || 0);
+      if (free <= 0) fail('OUT_OF_STOCK', item.qty_m > 0 ? `${item.name}: all that is left is reserved for pre-orders.` : `${item.name} is out of stock.`);
+      if (wanted.get(item.id) > free) fail('NOT_ENOUGH', `Only ${qtyText(free)} of ${item.name} ${item.reserved_m ? 'free to sell' : 'in stock'}.`);
     }
     return line(item, q, item.price);
   });
@@ -234,9 +237,23 @@ export function stockLabel(item, today) {
   if (isService(item)) return { text: 'Service', tone: 'soft', sellable: true };
   if (isExpired(item, today)) return { text: 'Expired', tone: 'red', sellable: false };
   if (item.qty_m <= 0) return { text: 'Out of stock', tone: 'red', sellable: false };
-  if (item.reorder !== null && item.qty_m <= item.reorder * 1000) return { text: `Running down: ${qtyText(item.qty_m)}`, tone: 'amber', sellable: true };
-  return { text: `${qtyText(item.qty_m)} in stock`, tone: 'green', sellable: true };
+  const free = availableM(item);
+  if (free <= 0) return { text: 'All reserved', tone: 'amber', sellable: false };
+  const held = item.reserved_m ? ` (${qtyText(item.reserved_m)} reserved)` : '';
+  if (item.reorder !== null && item.reorder !== undefined && item.qty_m <= item.reorder * 1000) return { text: `Running down: ${qtyText(free)}${held}`, tone: 'amber', sellable: true };
+  return { text: `${qtyText(free)} in stock${held}`, tone: 'green', sellable: true };
 }
 
 /** The item as a person may see it: buying prices are not handed to someone without a stock permission. */
 export const itemView = (item, seesCosts) => { if (seesCosts) return { ...item }; const { avg_cost, ...rest } = item; return rest; };   // eslint-disable-line no-unused-vars
+
+/** Low, expired and soon-to-expire items, worked out on the phone (the canteen's reorder and expiry notices). */
+export function stockNotices(items, today, days = 14) {
+  const limit = new Date(Date.parse(today) + days * 86400000).toISOString().slice(0, 10);
+  const live = items.filter((i) => i.active && !isService(i));
+  return {
+    low: live.filter((i) => i.reorder !== null && i.reorder !== undefined && i.qty_m <= i.reorder * 1000).map((i) => i.name),
+    expired: live.filter((i) => i.qty_m > 0 && isExpired(i, today)).map((i) => i.name),
+    expiring: live.filter((i) => i.qty_m > 0 && !!i.expiry && i.expiry >= today && i.expiry <= limit).map((i) => i.name),
+  };
+}

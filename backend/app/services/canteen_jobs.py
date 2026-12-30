@@ -24,22 +24,6 @@ def canteen_businesses(db: Session):
     return db.query(Business).filter(Business.business_type_code == "school_canteen").all()
 
 
-def stock_alerts(db: Session, business_id, today) -> int:
-    """One notice per day to the Owner (deduplicated): low stock, expired and expiring items."""
-    owner = db.query(BusinessUser).filter_by(business_id=business_id, role=K.OWNER).first()
-    if not owner:
-        return 0
-    items = {i.id: i for i in db.query(M.CanteenItem).filter_by(business_id=business_id, active=True).all()}
-    low = sorted({items[v.item_id].name for v in db.query(M.CanteenStockLevel).filter_by(business_id=business_id).all() if v.item_id in items and R.needs_reorder(v.qty, items[v.item_id].reorder_level)})
-    expired = sorted(i.name for i in items.values() if R.is_expired(i.expiry_date, today))
-    soon = sorted(i.name for i in items.values() if R.expiring_soon(i.expiry_date, today, 14) and not R.is_expired(i.expiry_date, today))
-    n = 0
-    for tpl, title, names in (("LOW_STOCK", "Low stock", low), ("EXPIRED", "Expired items", expired), ("EXPIRING", "Expiring soon", soon)):
-        if names and N.enqueue(db, business_id, "APP", "USER", owner.id, tpl, title, ", ".join(names[:12]) + (f" and {len(names) - 12} more" if len(names) > 12 else ""), dedupe_key=f"{tpl}:{today.isoformat()}"):
-            n += 1
-    return n
-
-
 def purge_old(db: Session, business_id, today) -> dict:
     cutoff_day = RET.retention_start(today)
     cutoff = datetime(cutoff_day.year, cutoff_day.month, cutoff_day.day, tzinfo=R.EAT)
@@ -77,8 +61,7 @@ def run_business(db: Session, b, now=None) -> dict:
     """Every job for ONE canteen business (pre-order release, point expiry, stock notices, retention, wallet reconciliation). Commits."""
     now = now or K.now()
     today = R.eat_day(now)
-    out = {"released": CS.release_uncollected(db, b.id, now), "points_expired": CS.expire_points(db, b.id, now), "alerts": stock_alerts(db, b.id, today),
-           "purged": purge_old(db, b.id, today), "wallet_mismatches": len(W.reconcile(db, b.id))}
+    out = {"released": CS.release_uncollected(db, b.id, now), "points_expired": CS.expire_points(db, b.id, now), "purged": purge_old(db, b.id, today), "wallet_mismatches": len(W.reconcile(db, b.id))}
     db.commit()
     return out
 
@@ -110,13 +93,12 @@ def run_due_lazily(db: Session, business_id, now=None) -> bool:
 
 def run_all(db: Session, now=None) -> dict:
     now = now or K.now()
-    res = {"businesses": 0, "released": 0, "points_expired": 0, "alerts": 0, "purged": {}, "wallet_mismatches": 0}
+    res = {"businesses": 0, "released": 0, "points_expired": 0, "purged": {}, "wallet_mismatches": 0}
     for b in canteen_businesses(db):
         res["businesses"] += 1
         r = run_business(db, b, now)
         res["released"] += r["released"]
         res["points_expired"] += r["points_expired"]
-        res["alerts"] += r["alerts"]
         res["purged"][str(b.id)] = r["purged"]
         res["wallet_mismatches"] += r["wallet_mismatches"]
         _LAST_RUN[str(b.id)] = now
