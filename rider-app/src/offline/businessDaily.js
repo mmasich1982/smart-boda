@@ -40,7 +40,7 @@ export function summarizeLines(day, { records = [], payments = [], supplierPayme
     const u = users.find((x) => String(x.id) === uid) || { id: uid };
     const t = R.compute(recs, pays, a, z, [{ id: uid, full_name: u.full_name, role: u.role }], spays);
     const n = (k) => real.filter((r) => r.kind === k).length;
-    items.push({ day, income: t.income, purchases: t.purchases, expenses: t.expenses, sales_made: t.sales_made, purchases_count: n('PURCHASE'), expenses_count: n('EXPENSE'),
+    items.push({ day, income: t.income, stock_paid: t.stock_paid, purchases: t.purchases, expenses: t.expenses, sales_made: t.sales_made, purchases_count: n('PURCHASE'), expenses_count: n('EXPENSE'),
       by_payment_method: t.by_payment_method.map((m) => ({ method: m.method, count: m.count, amount: m.amount })), cost_breakdown: t.cost_breakdown.map((c) => ({ label: c.label, amount: c.amount })),
       by_person: [{ user_id: uid, full_name: u.full_name ?? null, role: u.role ?? null, income: t.income, sales_count: t.sales_made, purchases: t.purchases, expenses: t.expenses, purchases_count: n('PURCHASE'), expenses_count: n('EXPENSE') }] });
   });
@@ -62,12 +62,13 @@ export function ownView(row, userId) {
  */
 export function mergeSummaries(list = [], users = []) {
   const by = {}; R.INCOME_METHODS.forEach((m) => { by[m] = { count: 0, cents: 0 }; });
-  let income = 0; let purchases = 0; let expenses = 0; let salesMade = 0; let purchasesCount = 0; let expensesCount = 0; const saleDays = new Set();
+  let stockPaid = 0; let income = 0; let purchases = 0; let expenses = 0; let salesMade = 0; let purchasesCount = 0; let expensesCount = 0; const saleDays = new Set();
   const groups = new Map();                                                       // cost_breakdown lines other than Purchases, grouped like compute (collapsed, lower-case)
   const person = {};
   const newPerson = (p) => ({ user_id: String(p.user_id ?? p.id), full_name: p.full_name ?? null, role: p.role ?? null, income: 0, sales_count: 0, purchases: 0, expenses: 0, purchases_count: 0, expenses_count: 0 });
   users.forEach((u) => { person[String(u.id)] = newPerson(u); });
   list.forEach((s) => {
+    stockPaid += cents(s.stock_paid);
     income += cents(s.income); purchases += cents(s.purchases); expenses += cents(s.expenses); salesMade += Number(s.sales_made) || 0;
     if ((Number(s.sales_made) || 0) > 0 && s.day) saleDays.add(String(s.day));
     purchasesCount += Number(s.purchases_count) || 0; expensesCount += Number(s.expenses_count) || 0;
@@ -93,7 +94,7 @@ export function mergeSummaries(list = [], users = []) {
     .concat([...groups.values()].sort((x, y) => (y.cents - x.cents) || (x.label < y.label ? -1 : x.label > y.label ? 1 : 0)));
   const cp = R.largestRemainder(lines.map((l) => l.cents), purchases + expenses);
   return {
-    income: money(income), purchases: money(purchases), expenses: money(expenses), net_profit: money(net), sales_made: salesMade, purchases_count: purchasesCount, expenses_count: expensesCount, days_with_sales: saleDays.size,
+    income: money(income), purchases: money(purchases), stock_paid: money(stockPaid), expenses: money(expenses), net_profit: money(net), sales_made: salesMade, purchases_count: purchasesCount, expenses_count: expensesCount, days_with_sales: saleDays.size,
     by_payment_method: R.INCOME_METHODS.map((m, i) => ({ method: m, label: R.METHOD_LABEL[m], count: by[m].count, amount: money(by[m].cents), percent: pcts[i] })).filter((x) => x.method !== 'WALLET' || x.count || x.amount),
     total_received: money(income),
     cost_breakdown: lines.map((l, i) => ({ label: l.label, amount: money(l.cents), percent: cp[i] })),

@@ -29,5 +29,7 @@ export const stockApi = {
   get: (businessId) => api.get('/business/stock', forBusiness(businessId)).then(data),
   push: (businessId, body) => api.post('/business/stock/push', body, forBusiness(businessId)).then(data),
   putQuantities: (businessId, body) => api.put('/business/stock/quantities', body, forBusiness(businessId)).then(data),
+  putPhoto: (businessId, body) => api.post('/business/stock/photos', body, forBusiness(businessId)).then(data),
+  getPhotos: (businessId, ids) => api.get(`/business/stock/photos?ids=${ids.join(',')}`, forBusiness(businessId)).then(data),
 };
 export { forBusiness };

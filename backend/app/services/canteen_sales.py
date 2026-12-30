@@ -3,7 +3,7 @@
 # RELEASE 5.5 build 2 step 4: stock is checked and counted on the phones; nothing here changes a quantity.
 # A canteen sale writes, in ONE transaction: the ordinary business_sale line (so daily summaries and profit keep working), the canteen's own copy (canteen_sale),
 # the wallet spend (WALLET sales only; online only), the best-seller roll-up and the loyalty points, then queues the parent's notices. Idempotent on client_id.
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -24,6 +24,7 @@ def _day(dt):
 
 def _lines(db, business_id, outlet: M.CanteenOutlet, raw_lines, today, price_override=None):
     """Validate the cart against the catalogue and the outlet: returns [{item, qty, price_c, amount_c, level}] or raises CanteenError."""
+    shelf = CP.expiries(db, business_id, outlet.id)
     merged = {}
     for ln in raw_lines or []:
         q = R.qty(ln.get("qty"))
@@ -39,7 +40,7 @@ def _lines(db, business_id, outlet: M.CanteenOutlet, raw_lines, today, price_ove
         it = items.get(iid)
         if not it or not it.active or not R.audience_ok(it.audience, outlet.level):
             raise K.CanteenError("ITEM_NOT_SOLD", "An item in the cart is not sold at this outlet.")
-        if R.is_expired(it.expiry_date, today):
+        if R.is_expired(date.fromisoformat(shelf[str(it.id)]) if str(it.id) in shelf else it.expiry_date, today):
             raise K.CanteenError("ITEM_EXPIRED", f"{it.name} is past its expiry date and cannot be sold.")
         price = (price_override or {}).get(iid) if price_override else None
         price = price if price is not None else prices.get(iid)

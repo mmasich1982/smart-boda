@@ -68,8 +68,14 @@ def list_simple(db: Session, business_id, what):
     return [_dict(o, f) for o in db.query(model).filter_by(business_id=business_id).order_by(getattr(model, "sort_order", model.name) if what == "categories" else model.name).all()]
 
 
+def _may_items(actor: K.Actor):
+    """Items, prices and pictures: the Owner, the Administrator, or a person given "Items and prices"."""
+    if not (actor.is_owner_or_admin or actor.items_prices):
+        raise K.CanteenError("OWNER_ONLY", "Only the Owner, or a person given Items and prices, can change this.", 403)
+
+
 def save_simple(db: Session, business_id, what, body: dict, actor: K.Actor, obj_id=None):
-    _only_owner(actor)
+    _only_owner(actor) if what == "suppliers" else _may_items(actor)
     model, fields = SIMPLE[what]
     o = db.query(model).filter_by(id=obj_id, business_id=business_id).first() if obj_id else None
     if obj_id and not o:
@@ -118,7 +124,7 @@ ITEM_FIELDS = ("sku", "category_id", "unit_id", "family", "audience", "reorder_l
 
 
 def save_item(db: Session, business_id, body: dict, actor: K.Actor, item_id=None):
-    _only_owner(actor)
+    _may_items(actor)
     it = db.query(M.CanteenItem).filter_by(id=item_id, business_id=business_id).first() if item_id else None
     if item_id and not it:
         raise K.CanteenError("NOT_FOUND", "Item not found.", 404)
@@ -151,12 +157,12 @@ def save_item(db: Session, business_id, body: dict, actor: K.Actor, item_id=None
 
 def set_prices(db: Session, business_id, item_id, body: dict, actor: K.Actor):
     """body: prices [{outlet_id, selling_price}], supplier_prices [{supplier_id, buy_price, preferred}]. Price list is per outlet; the buying price is per item and supplier."""
-    _only_owner(actor)
+    _may_items(actor)
     it = db.query(M.CanteenItem).filter_by(id=item_id, business_id=business_id).first()
     if not it:
         raise K.CanteenError("NOT_FOUND", "Item not found.", 404)
     for p in body.get("prices") or []:
-        K.outlet_of(db, business_id, p["outlet_id"], need_active=False)
+        K.outlet_of(db, business_id, p["outlet_id"], actor.perm, need_active=False)          # a staff member prices only their own outlets
         if p.get("selling_price") is None or Decimal(str(p["selling_price"])) < 0:
             raise K.CanteenError("BAD_PRICE", "Enter a selling price of zero or more.", 422)
         row = db.query(M.CanteenItemPrice).filter_by(item_id=it.id, outlet_id=p["outlet_id"]).first() or M.CanteenItemPrice(business_id=business_id, item_id=it.id, outlet_id=p["outlet_id"])
@@ -207,17 +213,21 @@ def list_items(db: Session, business_id, outlet=None):
         if outlet and not R.audience_ok(it.audience, outlet.level):
             continue
         out.append(item_dict(it, prices.get(it.id), levels.get(it.id, 0) if outlet else None, False, fingerprint=fps.get(str(it.id))))
+    if outlet:                                          # the date of the stock on the shelf, as the phones see it
+        shelf = CP.expiries(db, business_id, outlet.id)
+        for i in out:
+            i["expiry_date"] = shelf.get(i["id"], i.get("expiry_date"))
     return out
 
 
-def set_image(db: Session, business_id, item_id, segment, data: bytes, actor: K.Actor):
+def set_image(db: Session, business_id, item_id, segment, data: bytes, actor: K.Actor, camera: bool = False):
     """RELEASE 5.5: ONE picture per product. `segment` is still accepted (5.0 phones send it) and ignored. Returns the new picture's public address as well, so the screen can show it at once."""
-    _only_owner(actor)
-    return CAT.set_business_item_picture(db, business_id, item_id, data, actor)
+    _may_items(actor)
+    return CAT.set_business_item_picture(db, business_id, item_id, data, actor, camera)
 
 
 def remove_image(db: Session, business_id, item_id, segment, actor: K.Actor):
-    _only_owner(actor)
+    _may_items(actor)
     return CAT.remove_business_item_picture(db, business_id, item_id, actor)
 
 

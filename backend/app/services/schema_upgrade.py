@@ -20,6 +20,7 @@ STEP_011 = "011_wallet_payment"
 STEP_012 = "012_catalogue_one_picture"
 STEP_013 = "013_sale_mode_team_permissions"
 STEP_015 = "015_preorder_accepted"
+STEP_016 = "016_photos_history_profit"
 
 
 def _is_pg(db: Session) -> bool:
@@ -83,6 +84,20 @@ def apply_015(db: Session) -> str:
     return "applied"
 
 
+def apply_016(db: Session) -> str:
+    """New columns for: permission removal times, resend fingerprints of stock lines, money paid for stock, goods/services. The photo table is created by create_all."""
+    if not _is_pg(db):
+        return "skipped (not PostgreSQL)"
+    from app.models.business import BusinessStockPhoto
+    BusinessStockPhoto.__table__.create(bind=db.get_bind(), checkfirst=True)
+    db.execute(text("ALTER TABLE business_user_permission ADD COLUMN IF NOT EXISTS removed_at JSON"))
+    db.execute(text("ALTER TABLE business_stock_quantity ADD COLUMN IF NOT EXISTS recent_line_fingerprints BYTEA"))
+    db.execute(text("ALTER TABLE business_daily_summary ADD COLUMN IF NOT EXISTS stock_paid NUMERIC(14,2) NOT NULL DEFAULT 0"))
+    db.execute(text("ALTER TABLE business ADD COLUMN IF NOT EXISTS offering VARCHAR(10) NOT NULL DEFAULT 'BOTH'"))
+    db.commit()
+    return "applied"
+
+
 def run(db: Session) -> dict:
     """Apply what is missing. Returns {step: message}. Never raises."""
     out = {}
@@ -92,7 +107,7 @@ def run(db: Session) -> dict:
             # A session-level advisory lock belongs to ONE connection, so it is taken and released on a connection kept just for this (the ORM session may use others while it commits).
             lock_conn = db.get_bind().connect()
             lock_conn.execute(text("SELECT pg_advisory_lock(:k)"), {"k": LOCK_KEY})
-        for step, fn in ((STEP_013, apply_013), (STEP_015, apply_015), (STEP_011, apply_011), (STEP_012, apply_012)):
+        for step, fn in ((STEP_013, apply_013), (STEP_015, apply_015), (STEP_016, apply_016), (STEP_011, apply_011), (STEP_012, apply_012)):
             try:
                 if step == STEP_012 and _logged(db, step):
                     # 012's data steps are safe to repeat and cheap: keep converting 5.0 pictures in batches on later starts until none remain

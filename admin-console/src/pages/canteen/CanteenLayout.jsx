@@ -10,7 +10,7 @@ import './canteen.css';
 const TABS = [
   ['items', 'Items'], ['categories', 'Categories'], ['units', 'Units'], ['suppliers', 'Suppliers'],
   ['price-list', 'Price List'], ['students', 'Students'], ['wallet', 'Wallet'],
-  ['settings', 'Outlets & Settings'], ['notifications', 'Notification Delivery'], ['reports', 'Reports'], ['integrations', 'Integration Clients'],
+  ['settings', 'Outlets & Settings'], ['notifications', 'Notification Delivery'], ['integrations', 'Integration Clients'],
 ];
 
 export default function CanteenLayout() {

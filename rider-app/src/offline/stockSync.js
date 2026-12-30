@@ -12,8 +12,9 @@ const ms = (t) => Date.parse(t);
 /** When a line took effect: a void counts from the time of the record it undoes. */
 const effOf = (l) => l.of_at || l.at;
 
-/** Works change lines into the quantities copy {itemId: {qty_m, avg_cost, expiry, counted_at, recent}}. `base` is not changed. */
-export function fold(base, lines) {
+/** Works change lines into the quantities copy {itemId: {qty_m, avg_cost, expiry, counted_at, recent}}. `base` is not changed.
+ *  seen(line, qtyM, avgCost) is told what each line did and the average buying price at that moment (for the daily record). */
+export function fold(base, lines, seen = () => {}) {
   const out = {};
   Object.entries(base || {}).forEach(([id, v]) => { out[id] = { ...blank(), ...v, recent: [...(v.recent || [])] }; });
   lines.map((l, i) => [l, i]).sort((a, b) => ms(a[0].at) - ms(b[0].at) || a[1] - b[1]).forEach(([l]) => {
@@ -21,12 +22,15 @@ export function fold(base, lines) {
     if (l.type === 'ITEM_ADDED' || l.type === 'ITEM_CHANGED') { if (l.after && l.after.expiry !== undefined) q.expiry = l.after.expiry; return; }
     if (l.type === 'COUNT') {
       if (q.counted_at && ms(l.at) < ms(q.counted_at)) return;                      // a later count is already in
+      const was = q.qty_m;
       q.qty_m = l.counted_m + q.recent.filter(([at]) => ms(at) > ms(l.at)).reduce((s, [, n]) => s + n, 0);
       q.counted_at = l.at;
+      seen(l, q.qty_m - was, q.avg_cost);
       return;
     }
     if (!IN.includes(l.type) && !['SALE', 'WRITEOFF', 'VOID'].includes(l.type)) return;
     const eff = effOf(l);
+    seen(l, l.qty_m, q.avg_cost);                                        // the day's record shows it even when a count already covers it
     // what happened before the count is already in the counted quantity
     if (q.counted_at && (ms(eff) < ms(q.counted_at) || (l.type === 'VOID' && ms(eff) === ms(q.counted_at)))) return;
     const onHand = Math.max(q.qty_m, 0);
@@ -58,20 +62,36 @@ export function foldForServer(server) {
   const waiting = new Set(pendingCounts(server.lines).map((l) => l.id));
   const lines = server.lines.filter((l) => !waiting.has(l.id)).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)).slice(0, 5000);
   if (!lines.length) return null;
+  return { version: server.quantities.version, data: fold(server.quantities.data, lines), folded: lines.map((l) => l.id), days: dayRows(server.quantities.data, lines, server.days) };
+}
+
+/** The daily record of every day the lines touch: one entry per item, added to what that day already holds. Quantities in thousandths, money in cents. */
+export function dayRows(base, lines, known = {}) {
   const days = {};
-  lines.forEach((l) => {
-    const field = IN.includes(l.type) ? 'in' : l.type === 'SALE' ? 'sold' : l.type === 'WRITEOFF' ? 'off' : l.type === 'VOID' ? 'void' : l.type === 'COUNT' ? 'counted' : null;
-    if (!field) return;
+  fold(base, lines, (l, qtyM, avg) => {
+    const kind = IN.includes(l.type) ? 'in' : { SALE: 'sold', WRITEOFF: 'off', VOID: 'void', COUNT: 'count' }[l.type];
+    if (!kind) return;
     const day = eatDateString(ms(effOf(l)));
-    if (!days[day]) days[day] = JSON.parse(JSON.stringify(server.days[day] || {}));
+    if (!days[day]) days[day] = JSON.parse(JSON.stringify(known[day] || {}));
     const row = days[day][l.item_id] || (days[day][l.item_id] = {});
-    if (field === 'counted') { row.counted = l.counted_m; return; }
-    // a void takes back what it undoes, so the day shows what really happened
-    const to = field === 'void' ? (l.qty_m > 0 ? 'sold' : 'in') : field;
-    const by = field === 'void' ? -Math.abs(l.qty_m) : Math.abs(l.qty_m);
-    row[to] = (row[to] || 0) + by;
+    const add = (k, n) => { if (n) row[k] = (row[k] || 0) + n; };
+    const value = (price, n) => Math.round((cents(price || 0) * n) / 1000);
+    if (kind === 'count') { row.counted = l.counted_m; add('variance', qtyM); add('lost_cost', value(avg, -qtyM)); return; }
+    if (kind === 'in') { add('in', qtyM); return; }
+    if (kind === 'off') { add('off', -qtyM); add(l.reason === 'EXPIRED' ? 'expired' : 'damaged', -qtyM); add('lost_cost', value(avg, -qtyM)); return; }
+    if (kind === 'void' && qtyM < 0) { add('in', qtyM); return; }                        // a voided purchase
+    add('sold', -qtyM); add('sold_cost', value(avg, -qtyM)); add('sold_amt', value(l.price, -qtyM));        // a sale, or (negative) a voided one
   });
-  return { version: server.quantities.version, data: fold(server.quantities.data, lines), folded: lines.map((l) => l.id), days };
+  return days;
+}
+
+/** Every day this phone knows about: the records it was sent, plus its own lines and the server's that are not in them yet. */
+export function daysHere(st) {
+  const lines = st.unfolded || [];
+  const have = new Set(lines.map((l) => l.id));
+  const unsent = new Set(st.outbox || []);
+  const mine = (st.moves || []).filter((m) => unsent.has(m.id) && !have.has(m.id));
+  return { ...(st.days || {}), ...dayRows(st.base || {}, [...lines, ...mine], st.days || {}) };
 }
 
 /** Sold, received and written off per item from `from` (YYYY-MM-DD) on: the daily records plus what is not in them yet. */
@@ -91,7 +111,7 @@ export function movement(days, unfolded, from) {
   return sum;
 }
 
-const ITEM_FIELDS = ['id', 'name', 'category', 'kind', 'price', 'reorder', 'active', 'updated_at'];
+const ITEM_FIELDS = ['id', 'name', 'category', 'kind', 'price', 'reorder', 'active', 'photo', 'updated_at'];
 export const itemForServer = (i) => Object.fromEntries(ITEM_FIELDS.map((f) => [f, i[f]]));
 
 /** Stock kept by step 2 (before sharing): everything on this phone still has to be sent. */
@@ -103,6 +123,7 @@ export function withSync(st) {
     Object.values(st.items).forEach((i) => { if (!i.updated_at) i.updated_at = first; });
   }
   st.dirty = st.dirty || [];
+  st.photoOutbox = st.photoOutbox || [];                // pictures taken here and not yet on the server
   return st;
 }
 
@@ -132,5 +153,5 @@ export function rebuild(st, raw) {
   });
   const known = new Set(st.moves.map((m) => m.id));
   const moves = [...st.moves, ...server.lines.filter((l) => !known.has(l.id))].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
-  return { ...st, items, moves, days: server.days || {}, as_of: server.server_time, unfolded: server.lines };
+  return { ...st, items, moves, days: server.days || {}, base: server.quantities.data || {}, as_of: server.server_time, unfolded: server.lines };
 }

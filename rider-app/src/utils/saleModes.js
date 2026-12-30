@@ -36,7 +36,7 @@ export const stockTiles = (p) => {
   const on = hasItemList(p);
   return {
     receive: on && mayDo(p, 'receive_stock'), writeoff: on && mayDo(p, 'writeoff'), suppliers: on && !!(p.role === 'OWNER' || p.can_see_purchases),
-    reorder: on && (mayDo(p, 'receive_stock') || mayDo(p, 'items_prices')), shift: on && mayDo(p, 'sell'), stockReports: on && mayDo(p, 'view_reports'),
+    reorder: on && (mayDo(p, 'receive_stock') || mayDo(p, 'items_prices')), shift: on && mayDo(p, 'sell'), reports: p.role === 'OWNER',                       // reports are for the Business Owner only, whatever the way of selling
   };
 };
 
@@ -48,5 +48,5 @@ export const SALE_MODE_CHOICES = [{ key: 'CALCULATOR', label: 'Calculator' }, { 
 
 /** The six Team permissions, in the order the Team screens list them. */
 export const TEAM_PERMISSIONS = [
-  ['sell', 'Sell'], ['receive_stock', 'Receive stock'], ['writeoff', 'Write-off'], ['count_stock', 'Count stock'], ['view_reports', 'View reports'], ['items_prices', 'Items and prices'],
+  ['sell', 'Sell'], ['receive_stock', 'Receive stock'], ['writeoff', 'Write-off'], ['count_stock', 'Count stock'], ['items_prices', 'Items and prices'],
 ];

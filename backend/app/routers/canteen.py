@@ -43,7 +43,10 @@ def staff_scope(rider=Depends(get_current_rider), bid: Optional[str] = Depends(b
     _check_canteen(c.biz)
     from app.services import canteen_jobs as J
     J.run_due_lazily(db, c.biz.id)            # RELEASE 5.5: no scheduler on the free plan, so the due jobs run here, at most once an hour per school (never raises)
-    return Scope(db, c.biz, c.bu, K.Actor("USER", c.bu.id, c.bu.full_name, c.bu.role))
+    actor = K.Actor("USER", c.bu.id, c.bu.full_name, c.bu.role)
+    if not actor.is_owner:
+        actor.items_prices, actor.perm = TP.load(db, c.bu, c.biz.business_type_code)["items_prices"], K.perm_of(db, c.bu)
+    return Scope(db, c.biz, c.bu, actor)
 
 
 def admin_scope(business_id: str, admin=Depends(require_admin), db: Session = Depends(get_db)) -> Scope:
@@ -133,6 +136,7 @@ class ShiftBody(BaseModel):
 class ImageBody(BaseModel):
     segment: str = "DEFAULT"
     data_base64: str
+    camera: bool = False                        # taken with the phone's camera
 
 
 class ImportBody(BaseModel):
@@ -268,7 +272,7 @@ def build(prefix: str, scope_dep, admin: bool, tag: str) -> APIRouter:
             raw = base64.b64decode(body.data_base64.split(",")[-1], validate=False)
         except Exception:
             raise K.CanteenError("IMAGE_UNREADABLE", "The picture could not be read.", 422)
-        return C.set_image(s.db, s.bid, item_id, body.segment, raw, s.actor)
+        return C.set_image(s.db, s.bid, item_id, body.segment, raw, s.actor, body.camera)
 
     @r.delete("/items/{item_id}/image")
     def item_image_del(item_id: str, segment: str = "DEFAULT", s: Scope = D):
@@ -289,7 +293,7 @@ def build(prefix: str, scope_dep, admin: bool, tag: str) -> APIRouter:
     # ----------------------------------------------------------------------------- students
     @r.get("/students")
     def students(q: Optional[str] = None, limit: int = 50, s: Scope = D):
-        return C.lookup_students(s.db, s.bid, q, min(limit, 500))
+        return C.lookup_students(s.db, s.bid, q, min(limit, 5000))
 
     @r.get("/students/lookup")
     def students_lookup(q: Optional[str] = None, s: Scope = D):
@@ -327,7 +331,7 @@ def build(prefix: str, scope_dep, admin: bool, tag: str) -> APIRouter:
     # ----------------------------------------------------------------------------- stock (read only: it is kept on the phones)
     @r.get("/stock/levels")
     def stock_levels(outlet_id: Optional[str] = None, s: Scope = D):
-        out = RP.run(s.db, s.bid, "stock-levels", outlet_id)
+        out = RP.stock_levels(s.db, s.bid, outlet_id)
         return out if _sees_costs(s) else TP.without_costs(out)
 
     # ----------------------------------------------------------------------------- wallet view and audit (shared)
@@ -343,16 +347,6 @@ def build(prefix: str, scope_dep, admin: bool, tag: str) -> APIRouter:
         return [{"id": str(o.id), "at": o.created_at.isoformat(), "channel": o.channel, "template": o.template, "recipient_type": o.recipient_type, "address": o.address, "title": o.title, "body": o.body,
                  "status": o.status, "attempts": o.attempts, "last_error": o.last_error} for o in q.order_by(M.CanteenOutbox.created_at.desc()).limit(300).all()]
 
-    @r.get("/reports/{name}")
-    def report(name: str, outlet_id: Optional[str] = None, frm: Optional[date] = Query(None, alias="from"), to: Optional[date] = None, student_id: Optional[str] = None, s: Scope = D):
-        if s.bu is not None:
-            K.perm_of(s.db, s.bu).need("can_view_reports")
-        costs = _sees_costs(s)
-        if not costs and name in TP.COST_REPORTS:
-            raise K.CanteenError("CANTEEN_NOT_ALLOWED", "This report shows buying prices, which have not been allowed for you.", 403)
-        out = RP.run(s.db, s.bid, name, outlet_id, frm, to, student_id)
-        return out if costs else TP.without_costs(out)
-
     if admin:
         @r.post("/wallet/opening-balance")
         def opening(body: OpeningBody, s: Scope = D):
@@ -365,6 +359,13 @@ def build(prefix: str, scope_dep, admin: bool, tag: str) -> APIRouter:
         if not s.actor.is_owner:
             raise K.CanteenError("OWNER_ONLY", "Only the Owner can record an opening balance.", 403)
         return W.opening_balance(s.db, s.bid, body.model_dump(), s.actor)
+
+    @r.get("/records/{kind}")
+    def records(kind: str, since: Optional[datetime] = None, offset: int = 0, s: Scope = D):
+        """RELEASE 5.5 build 2: plain records for the reports the Owner's phone works out itself. The Owner only."""
+        if not s.actor.is_owner:
+            raise K.CanteenError("OWNER_ONLY", "Reports are for the Business Owner only.", 403)
+        return RP.records(s.db, s.bid, kind, since, offset)
 
     @r.get("/grid")
     def grid(outlet_id: str, s: Scope = D):
@@ -519,7 +520,7 @@ def build(prefix: str, scope_dep, admin: bool, tag: str) -> APIRouter:
 
     @r.get("/queries")
     def queries(s: Scope = D):
-        return RP.run(s.db, s.bid, "queries")["rows"]
+        return RP.queries(s.db, s.bid)
 
     @r.get("/queries/open")
     def queries_open(s: Scope = D):

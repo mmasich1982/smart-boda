@@ -71,6 +71,11 @@ def _largest_remainder(values, total):
     return out
 
 
+def buys_stock(purchase) -> bool:
+    """A purchase made on the Stock / Items tab: its lines name the items bought."""
+    return any(isinstance(i, dict) and i.get("item_id") for i in (getattr(purchase, "items", None) or []))
+
+
 def _live(r):
     return r.get("status") != "voided"
 
@@ -83,6 +88,8 @@ def compute(records, payments, start, end, users=(), supplier_payments=()):
     in_rng = lambda t: start <= to_dt(t) < end  # noqa: E731
     by_method = {m: {"count": 0, "cents": 0} for m in METHODS}
     purchases = expenses = sales_made = 0
+    stock_paid = 0                                                    # the part of purchases that bought items into stock
+    stock_ids = {str(r["id"]) for r in records if r.get("stock")}
     person = {str(u["id"]): {"user_id": str(u["id"]), "full_name": u.get("full_name"), "role": u.get("role"),
                              "income": 0, "sales_count": 0, "costs": 0} for u in users}
 
@@ -105,6 +112,7 @@ def compute(records, payments, start, end, users=(), supplier_payments=()):
         elif r["kind"] == PURCHASE:
             if r.get("payment_method") != "LIPA_LATER":              # a Lipa Later purchase is owed, not a cost, until it is paid
                 purchases += c
+                stock_paid += c if str(r["id"]) in stock_ids else 0
                 P(r["user_id"])["costs"] += c
         elif r["kind"] == EXPENSE:
             expenses += c
@@ -122,6 +130,7 @@ def compute(records, payments, start, end, users=(), supplier_payments=()):
         if str(p["record_id"]) in live_ids and in_rng(p["trading_at"]):
             c = cents(p["amount"])
             purchases += c
+            stock_paid += c if str(p["record_id"]) in stock_ids else 0
             P(p["received_by"])["costs"] += c
     income = sum(v["cents"] for v in by_method.values())
     net = income - (purchases + expenses)
@@ -131,7 +140,7 @@ def compute(records, payments, start, end, users=(), supplier_payments=()):
     cost_lines = ([{"label": "Purchases", "cents": purchases}] if purchases else []) + sorted(exp_groups.values(), key=lambda g: (-g["cents"], g["label"]))
     cpct = _largest_remainder([g["cents"] for g in cost_lines], purchases + expenses)
     return {
-        "income": money(income), "purchases": money(purchases), "expenses": money(expenses), "net_profit": money(net),
+        "income": money(income), "purchases": money(purchases), "stock_paid": money(stock_paid), "expenses": money(expenses), "net_profit": money(net),
         "sales_made": sales_made,
         "by_payment_method": pay_rows, "total_received": money(income),
         "cost_breakdown": [{"label": g["label"], "amount": money(g["cents"]), "percent": cpct[i]} for i, g in enumerate(cost_lines)],

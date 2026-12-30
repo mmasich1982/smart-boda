@@ -7,8 +7,9 @@
 //   * which payment methods can be used right now (Wallet needs the internet and a student)
 //
 // bootstrap.perm is read defensively. The names follow the API contract (docs/CANTEEN_API.md section 1): can_sell is assumed true when absent;
-// can_manage_students, can_topup, can_receive_stock, can_writeoff, can_count, can_preorder, can_view_reports. The Owner always has every one of them.
+// can_manage_students, can_topup, can_receive_stock, can_writeoff, can_count, can_preorder. Reports are for the Owner only. The Owner always has every one of them.
 import { cents, money } from '../offline/businessReportUtils';
+import { hasItemList, mayDo } from './saleModes';
 
 export const CANTEEN_TYPE_CODE = 'school_canteen';
 export const isCanteenBusiness = (profile) => !!profile && profile.business_type_code === CANTEEN_TYPE_CODE;
@@ -25,34 +26,36 @@ const can = (profile, perm, key, fallback = false) => isOwner(profile) || !!(per
 export function canteenTiles(profile, perm) {
   if (!profile || profile.active === false) return [];
   const owner = isOwner(profile);
+  const stock = hasItemList(profile);                              // no stock screens for a Calculator-only canteen
   const t = [];
   const add = (key, route, icon, labelKey) => t.push({ key, route, icon, labelKey });
   if (can(profile, perm, 'can_sell', true)) add('sell', 'CanteenSale', '🍎', 'home.sell');
   add('preorders', 'CanteenPreorders', '🕒', 'home.preorders');
   add('students', 'CanteenStudents', '🧒', 'home.students');
   if (can(profile, perm, 'can_topup')) add('topup', 'CanteenTopup', '💰', 'home.topup');
-  if (can(profile, perm, 'can_receive_stock')) add('receive', 'CanteenReceiveStock', '📦', 'home.receive');
-  if (can(profile, perm, 'can_writeoff')) add('writeoff', 'CanteenWriteoff', '🗑️', 'home.writeoff');
-  if (can(profile, perm, 'can_count')) add('count', 'CanteenStockCount', '🔢', 'home.count');
+  if (stock && can(profile, perm, 'can_receive_stock')) add('receive', 'CanteenReceiveStock', '📦', 'home.receive');
+  if (stock && can(profile, perm, 'can_writeoff')) add('writeoff', 'CanteenWriteoff', '🗑️', 'home.writeoff');
+  if (stock && can(profile, perm, 'can_count')) add('count', 'CanteenStockCount', '🔢', 'home.count');
   if (owner) {
     add('suppliers', 'CanteenSuppliers', '🚚', 'home.suppliers');
-    add('items', 'CanteenItemsHub', '🏷️', 'home.items');
     add('approvals', 'CanteenApprovals', '✅', 'home.approvals');
-    add('po', 'CanteenSuggestedPO', '📝', 'home.po');
+    if (stock) add('po', 'CanteenSuggestedPO', '📝', 'home.po');
     add('perms', 'CanteenTeamPerms', '👥', 'home.perms');
   }
+  if (stock && mayDo(profile, 'items_prices')) add('items', 'CanteenItemsHub', '🏷️', 'home.items');
   add('shift', 'CanteenShiftClose', '🔒', 'home.shift');
-  if (can(profile, perm, 'can_view_reports')) add('reports', 'CanteenReports', '📊', 'home.reports');
-  if (can(profile, perm, 'can_view_reports') && profile.sale_mode !== 'CALCULATOR') add('stockreports', 'StockReports', '📈', 'home.stock_reports');
+  if (owner) add('reports', 'Reports', '📊', 'home.reports');
   add('queries', 'CanteenQueries', '💬', 'home.queries');
   add('outlet', 'CanteenOutlet', '🏫', 'home.outlet');
   return t;
 }
 
-export const OWNER_ONLY_ROUTES = ['CanteenSuppliers', 'CanteenItemsHub', 'CanteenUnits', 'CanteenCategories', 'CanteenItems', 'CanteenItemForm', 'CanteenPriceList', 'CanteenSuggestedPO', 'CanteenApprovals', 'CanteenTeamPerms'];
+export const ITEMS_ROUTES = ['CanteenItemsHub', 'CanteenUnits', 'CanteenCategories', 'CanteenItems', 'CanteenItemForm', 'CanteenPriceList'];      // Owner, or "Items and prices"
+const STOCK_ROUTES = [...ITEMS_ROUTES, 'CanteenReceiveStock', 'CanteenWriteoff', 'CanteenStockCount', 'CanteenSuggestedPO'];
+export const OWNER_ONLY_ROUTES = ['CanteenSuppliers', 'CanteenSuggestedPO', 'CanteenApprovals', 'CanteenTeamPerms', 'Reports'];
 const PERM_ROUTES = {
   CanteenSale: 'can_sell', CanteenSaleMore: 'can_sell', CanteenSalesToday: 'can_sell', CanteenReceipt: 'can_sell', CanteenTopup: 'can_topup', CanteenReceiveStock: 'can_receive_stock', CanteenWriteoff: 'can_writeoff',
-  CanteenStockCount: 'can_count', CanteenReports: 'can_view_reports', CanteenReportView: 'can_view_reports', CanteenPreorderNew: 'can_preorder',
+  CanteenStockCount: 'can_count', CanteenPreorderNew: 'can_preorder',
 };
 
 /** Where a canteen route should really go: the same route when allowed, 'BusinessHome' when not. perm may be null (bootstrap not loaded yet): then only the Owner rules apply. */
@@ -60,6 +63,8 @@ export function guardCanteenRoute(routeName, profile, perm) {
   if (!profile || profile.active === false) return 'BusinessHome';
   if (!isCanteenBusiness(profile)) return 'BusinessHome';
   if (OWNER_ONLY_ROUTES.includes(routeName) && !isOwner(profile)) return 'BusinessHome';
+  if (STOCK_ROUTES.includes(routeName) && !hasItemList(profile)) return 'BusinessHome';
+  if (ITEMS_ROUTES.includes(routeName) && !mayDo(profile, 'items_prices')) return 'BusinessHome';
   const need = PERM_ROUTES[routeName];
   if (need && perm && !can(profile, perm, need, need === 'can_sell')) return 'BusinessHome';
   return routeName;

@@ -64,7 +64,9 @@ export function ProfitHero({ title, totals, kes }) {
       <View style={s.heroRow}>
         <Text style={s.heroSmall}>Income {kes(totals.income)}</Text><Text style={s.heroSmall}>Purchases {kes(totals.purchases)}</Text><Text style={s.heroSmall}>Expenses {kes(totals.expenses)}</Text>
       </View>
-      <Text style={s.heroFormula}>Net Profit = Sales/Services Income − (Purchases + Expenses)</Text>
+      <Text style={s.heroFormula}>{totals.costed ? `Net Profit = Income − (Cost of items sold ${kes(totals.cogs)}${totals.lost ? ` + Lost stock ${kes(totals.lost)}` : ''} + Purchases + Expenses)` : 'Net Profit = Sales/Services Income − (Purchases + Expenses)'}</Text>
+      {totals.costed && totals.stock_bought ? <Text style={s.heroFormula}>Stock bought for {kes(totals.stock_bought)} counts as a cost when it is sold.</Text> : null}
+      {totals.unpriced && totals.unpriced.length ? <Text style={s.heroFormula}>No buying price yet, so no cost counted: {totals.unpriced.slice(0, 5).join(', ')}{totals.unpriced.length > 5 ? '…' : ''}</Text> : null}
     </View>
   );
 }

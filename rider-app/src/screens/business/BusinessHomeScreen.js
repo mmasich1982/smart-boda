@@ -50,7 +50,7 @@ export default function BusinessHomeScreen({ navigation }) {
     const today = await store.homeToday();
     const [a, z] = periodBounds('yesterday');
     const owner = store.isOwner(p);
-    const yesterday = owner ? await store.report(a, z) : null;
+    const yesterday = owner ? await store.profit(a, z) : null;
     return { today, yesterday };
   }, [profile && profile.role]);
 
@@ -106,7 +106,7 @@ export default function BusinessHomeScreen({ navigation }) {
         <Card onPress={() => go('YesterdayNetProfit')}>
           <Text style={s.label}>Yesterday's Total</Text>
           <Text style={{ fontSize: 20, fontWeight: '800', color: data.yesterday.net_profit < 0 ? C.red : C.green }}>{kes(data.yesterday.net_profit)} Net Profit</Text>
-          <Hint>Income {kes(data.yesterday.income)} · Purchases {kes(data.yesterday.purchases)} · Expenses {kes(data.yesterday.expenses)}</Hint>
+          <Hint>Income {kes(data.yesterday.income)}{data.yesterday.costed ? ` · Items sold cost ${kes(data.yesterday.cogs)}` : ''} · Purchases {kes(data.yesterday.purchases)} · Expenses {kes(data.yesterday.expenses)}</Hint>
         </Card>
       ) : null}
 
@@ -117,7 +117,7 @@ export default function BusinessHomeScreen({ navigation }) {
         {tiles.suppliers ? <Tile icon="🚚" label="Suppliers" onPress={() => go('SupplierLipaReport')} /> : null}
         {tiles.reorder ? <Tile icon="📝" label="Suggested order" onPress={() => go('SuggestedOrder')} /> : null}
         {tiles.shift ? <Tile icon="🕒" label="Shift Close" onPress={() => go('ShiftClose')} /> : null}
-        {tiles.stockReports ? <Tile icon="📊" label="Stock Reports" onPress={() => go('StockReports')} /> : null}
+        {tiles.reports ? <Tile icon="📊" label="Reports" onPress={() => go('Reports')} /> : null}
         {tiles.purchases ? <Tile icon="🛒" label="Business Purchases" onPress={() => go('BusinessPurchases')} /> : null}
         {tiles.expenses ? <Tile icon="🧾" label="Business Expenses" onPress={() => go('BusinessExpenses')} /> : null}
         <Tile icon="🤝" label="Lipa Later Customers Report" onPress={() => go('LipaLaterCustomers')} />

@@ -40,10 +40,10 @@ def _clean_name(name, n=120):
 
 
 # ------------------------------------------------------------------------------------------------- pictures
-def store_picture(db: Session, data: bytes, who: str = None):
+def store_picture(db: Session, data: bytes, who: str = None, camera: bool = False):
     """Check and shrink an upload to the one 320 px picture and store it once (by fingerprint). -> (CataloguePicture, info dict). Raises CanteenError (IMAGE_* codes, 422)."""
     try:
-        info = IMG.process_one(data)
+        info = IMG.process_one(data, camera)
     except IMG.ImageRefused as e:
         raise K.CanteenError(e.code, e.message, 422)
     return _save_picture(db, info, who), info
@@ -153,7 +153,7 @@ def fingerprint_for_item(db: Session, item_id) -> Optional[str]:
     return r[0] if r else None
 
 
-def set_business_item_picture(db: Session, business_id, item_id, data: bytes, actor: K.Actor) -> dict:
+def set_business_item_picture(db: Session, business_id, item_id, data: bytes, actor: K.Actor, camera: bool = False) -> dict:
     """The Administrator (any product) or an Owner (only a private product of their own school) sets the picture of a school's item. The product's ONE picture is replaced for everybody who sells it."""
     it = db.query(M.CanteenItem).filter_by(id=item_id, business_id=business_id).first()
     if not it:
@@ -164,7 +164,7 @@ def set_business_item_picture(db: Session, business_id, item_id, data: bytes, ac
         if ci.source in ("STARTER", "ADMIN") or shared > 1:
             raise K.CanteenError("PICTURE_MANAGED_BY_ADMIN", "This product's picture is kept by Smart Bizna. Ask the Administrator to change it.", 403)
     old = ci.picture_id
-    pic, info = store_picture(db, data, actor.name)
+    pic, info = store_picture(db, data, actor.name, camera)
     ci.picture_id = pic.id
     if old and old != pic.id:
         drop_orphan_pictures(db, [old])

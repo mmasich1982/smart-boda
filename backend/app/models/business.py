@@ -11,7 +11,7 @@
 # Tile permissions (can the Sales/Service Person see Business Purchases / Business Expenses) are stored here from day one
 # (business default + per-person override, NULL = "Same as business") but are only ENFORCED in a later release.
 import uuid
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Index, CheckConstraint, Numeric, LargeBinary, func, text, Date, JSON
+from sqlalchemy import Text, Column, Integer, String, Boolean, DateTime, ForeignKey, Index, CheckConstraint, Numeric, LargeBinary, func, text, Date, JSON
 from sqlalchemy.orm import deferred
 from sqlalchemy.dialects.postgresql import UUID
 from app.database import Base
@@ -44,6 +44,7 @@ class Business(Base):
     status = Column(String(20), nullable=False, default=PENDING_SETUP)
     # RELEASE 5.5 build 2: how New Sale / Service and Purchases are captured: 'CALCULATOR', 'ITEMS' (the Stock / Items grid) or 'BOTH'. Chosen by the Administrator at registration.
     sale_mode = Column(String(12), nullable=False, default="CALCULATOR", server_default="CALCULATOR")
+    offering = Column(String(10), nullable=False, default="BOTH", server_default="BOTH")   # what the business sells: 'GOODS', 'SERVICES' or 'BOTH' (a salon braids hair AND sells braids)
     perm_changed_at = Column(DateTime(timezone=True))                                   # when the business tile defaults last changed (offline-created records stay valid)
     # The business LOCATION is its GPS position, captured by the Administrator at registration (migration 004) and shown on the Businesses Map.
     # county_id / sub_county_id / ward_id are the OLD way (County, Sub-county, Ward). They are kept, untouched, so every business registered
@@ -114,6 +115,7 @@ class BusinessUserPermission(Base):
     sell_changed_at = Column(DateTime(timezone=True))
     changed_by = Column(String(80))
     changed_at = Column(DateTime(timezone=True))
+    removed_at = Column(JSON)            # {permission: when it was last taken away}: only work saved BEFORE that is still accepted
 
 
 # ------------------------------------------------------------------------------------------------ RELEASE 5.5 build 2 step 3: stock copies
@@ -135,10 +137,20 @@ class BusinessStockQuantity(Base):
     version = Column(Integer, nullable=False, default=0)
     data = Column(JSON, nullable=False)
     as_of = Column(DateTime(timezone=True), nullable=False)
+    recent_line_fingerprints = Column(LargeBinary)        # 8 bytes per line already folded in, so a resend never counts twice (as for sales lines)
+
+
+class BusinessStockPhoto(Base):
+    """An item picture taken on a phone, kept so the other phones of the business can fetch it."""
+    __tablename__ = "business_stock_photo"
+    business_id = Column(UUID(as_uuid=True), ForeignKey("business.id", ondelete="CASCADE"), primary_key=True)
+    photo_id = Column(String(64), primary_key=True)
+    data = Column(Text, nullable=False)                   # base64 JPEG, small (the phone shrinks it first)
+    saved_at = Column(DateTime(timezone=True), nullable=False)
 
 
 class BusinessStockLine(Base):
-    """A stock change waiting to be folded into the quantities copy. After folding, the id is kept (without its data) so a resend never counts twice."""
+    """A stock change waiting to be folded into the quantities copy. After folding, the row is deleted and only its fingerprint is kept."""
     __tablename__ = "business_stock_line"
     business_id = Column(UUID(as_uuid=True), ForeignKey("business.id", ondelete="CASCADE"), primary_key=True)
     line_id = Column(String(64), primary_key=True)

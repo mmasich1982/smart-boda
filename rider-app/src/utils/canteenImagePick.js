@@ -6,11 +6,12 @@ const MAX_BYTES = 5 * 1024 * 1024;
 export const canPickImage = () => typeof document !== 'undefined' && typeof FileReader !== 'undefined';
 
 /** @returns {Promise<{data_base64?:string, name?:string, cancelled?:boolean, unsupported?:boolean, tooBig?:boolean}>} */
-export function pickImageBase64() {
+export function pickImageBase64({ camera = false } = {}) {
   if (!canPickImage()) return Promise.resolve({ unsupported: true });
   return new Promise((resolve) => {
     const input = document.createElement('input');
     input.type = 'file'; input.accept = 'image/png,image/jpeg,image/webp';
+    if (camera) { input.accept = 'image/*'; input.setAttribute('capture', 'environment'); }
     input.onchange = () => {
       const file = input.files && input.files[0];
       if (!file) return resolve({ cancelled: true });

@@ -24,7 +24,6 @@ import CanteenItemFormScreen from '../screens/canteen/CanteenItemFormScreen';
 import CanteenPriceListScreen from '../screens/canteen/CanteenPriceListScreen';
 import CanteenPurchaseOrderScreen from '../screens/canteen/CanteenPurchaseOrderScreen';
 import CanteenShiftCloseScreen from '../screens/canteen/CanteenShiftCloseScreen';
-import { CanteenReportsScreen, CanteenReportViewScreen } from '../screens/canteen/CanteenReportsScreens';
 import CanteenQueriesScreen from '../screens/canteen/CanteenQueriesScreen';
 import CanteenOutletScreen from '../screens/canteen/CanteenOutletScreen';
 import CanteenSalesTodayScreen from '../screens/canteen/CanteenSalesTodayScreen';
@@ -38,7 +37,7 @@ export const CANTEEN_ROUTES = {
   CanteenReceiveStock: CanteenReceiveStockScreen, CanteenWriteoff: CanteenWriteoffScreen, CanteenStockCount: CanteenStockCountScreen,
   CanteenItemsHub: CanteenItemsHubScreen, CanteenUnits: CanteenUnitsScreen, CanteenCategories: CanteenCategoriesScreen, CanteenItems: CanteenItemsScreen, CanteenItemForm: CanteenItemFormScreen,
   CanteenPriceList: CanteenPriceListScreen, CanteenSuppliers: CanteenSuppliersScreen, CanteenSuggestedPO: CanteenPurchaseOrderScreen,
-  CanteenShiftClose: CanteenShiftCloseScreen, CanteenReports: CanteenReportsScreen, CanteenReportView: CanteenReportViewScreen, CanteenQueries: CanteenQueriesScreen, CanteenOutlet: CanteenOutletScreen,
+  CanteenShiftClose: CanteenShiftCloseScreen, CanteenQueries: CanteenQueriesScreen, CanteenOutlet: CanteenOutletScreen,
   CanteenSalesToday: CanteenSalesTodayScreen, CanteenHome: CanteenHomeScreen, CanteenApprovals: CanteenApprovalsScreen, CanteenTeamPerms: CanteenTeamPermsScreen,
 };
 

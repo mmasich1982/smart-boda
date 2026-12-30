@@ -37,7 +37,6 @@ import CanteenStudents from './pages/canteen/Students';
 import CanteenWallet from './pages/canteen/Wallet';
 import CanteenOutletsSettings from './pages/canteen/OutletsSettings';
 import CanteenNotificationDelivery from './pages/canteen/NotificationDelivery';
-import CanteenReports from './pages/canteen/Reports';
 import CanteenIntegrationClients from './pages/canteen/IntegrationClients';
 import CanteenCatalogue from './pages/canteen/Catalogue';          // Release 5.5: shared catalogue, one picture per product
 
@@ -368,7 +367,6 @@ function AppRoutes() {
         <Route path="wallet" element={<CanteenWallet />} />
         <Route path="settings" element={<CanteenOutletsSettings />} />
         <Route path="notifications" element={<CanteenNotificationDelivery />} />
-        <Route path="reports" element={<CanteenReports />} />
         <Route path="integrations" element={<CanteenIntegrationClients />} />
         <Route path="*" element={<Navigate to="items" replace />} />
       </Route>

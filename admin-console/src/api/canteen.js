@@ -68,9 +68,6 @@ export const getStockLevels = (b, outletId) => get(`${base(b)}/stock/levels`, { 
 // Notification delivery
 export const listOutbox = (b, params) => get(`${base(b)}/outbox`, params);
 
-// Reports (same shape as the staff endpoint: {title, columns:[{key,label}], rows, totals}); wallet-statement needs student_id.
-export const getReport = (b, name, params) => get(`${base(b)}/reports/${encodeURIComponent(name)}`, params);
-
 // Release 5.5: the shared catalogue, one picture per product (/admin/catalogue/...)
 export const listCatalogue = (params) => get('/admin/catalogue/items', params);
 export const createCatalogueItem = (body) => post('/admin/catalogue/items', body);

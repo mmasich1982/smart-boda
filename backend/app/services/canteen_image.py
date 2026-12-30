@@ -68,7 +68,7 @@ def _normalise_near_white(im):
     return Image.composite(white, im, mask)
 
 
-def _prepare(data: bytes):
+def _prepare(data: bytes, plain_background: bool = True):
     """Open, flatten on white, check size and white edge, normalise the white and make it square. -> (square image, width, height, white_pct). Raises ImageRefused."""
     from PIL import Image
     im = _flatten_on_white(_open(data))
@@ -76,9 +76,10 @@ def _prepare(data: bytes):
     if min(w, h) < MIN_SIDE:
         raise ImageRefused("IMAGE_TOO_SMALL", f"The picture is {w}x{h}. It must be at least {MIN_SIDE} px on its short side (1000 px or more is best).")
     pct = border_white_pct(im)
-    if pct < BORDER_WHITE_MIN_PCT:
+    if plain_background and pct < BORDER_WHITE_MIN_PCT:
         raise ImageRefused("IMAGE_NOT_WHITE", f"The background is not pure white ({pct:.0f}% of the edge is white; at least {BORDER_WHITE_MIN_PCT:.0f}% is needed). Use a packshot on a plain white background.")
-    im = _normalise_near_white(im)
+    if plain_background:
+        im = _normalise_near_white(im)
     side = max(w, h)
     sq = Image.new("RGB", (side, side), (255, 255, 255))
     sq.paste(im, ((side - w) // 2, (side - h) // 2))
@@ -100,9 +101,9 @@ def process(data: bytes) -> dict:
     return out
 
 
-def process_one(data: bytes) -> dict:
+def process_one(data: bytes, camera: bool = False) -> dict:
     """RELEASE 5.5: the ONE shared picture. -> {webp (320 x 320 WebP bytes), fingerprint (sha-256 hex of those bytes), width, height (of the upload), white_pct, warning}. Raises ImageRefused."""
-    sq, w, h, pct = _prepare(data)
+    sq, w, h, pct = _prepare(data, plain_background=not camera)      # a photo taken with the phone is accepted whatever is behind the item
     webp = _webp(sq, ONE_SIZE)
     return {"webp": webp, "fingerprint": hashlib.sha256(webp).hexdigest(), "width": w, "height": h, "white_pct": round(pct, 2),
             "warning": None if min(w, h) >= RECOMMENDED_SIDE else f"{RECOMMENDED_SIDE} px or more is recommended."}

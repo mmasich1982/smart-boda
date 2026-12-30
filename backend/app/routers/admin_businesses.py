@@ -88,6 +88,7 @@ class BusinessIn(BaseModel):
     sales_can_see_expenses: bool = False
     business_type_code: str                                # the Administrator chooses the Business Type at pre-registration (required)
     sale_mode: Literal["CALCULATOR", "ITEMS", "BOTH"]      # RELEASE 5.5 build 2: how sales and purchases are captured (required)
+    offering: Literal["GOODS", "SERVICES", "BOTH"] = "BOTH"
     latitude: Optional[float] = None                       # the business GPS position, captured by the Administrator (required unless an old app sends the three place ids)
     longitude: Optional[float] = None
     location_accuracy_m: Optional[float] = None            # metres, as reported by the device (omit for a typed position)
@@ -190,7 +191,7 @@ def _row(b: Business, users, type_name=None, places=None, also=None) -> dict:
     perms = {u.id: TP.permissions_of(u, b.business_type_code, rows.get(u.id), canteen.get(u.id)) for u in users}
     return {"also_owns": also.get(b.id, []), "id": str(b.id), "business_name": b.business_name, "business_type_code": b.business_type_code, "business_type": type_name, **_place(b, places),
             "status": b.status, "sales_can_see_purchases": b.sales_can_see_purchases, "sales_can_see_expenses": b.sales_can_see_expenses,
-            "created_at": b.created_at.isoformat() if b.created_at else None, "sale_mode": b.sale_mode, "users": [_user_row(u, b, perms[u.id]) for u in users]}
+            "created_at": b.created_at.isoformat() if b.created_at else None, "sale_mode": b.sale_mode, "offering": b.offering, "users": [_user_row(u, b, perms[u.id]) for u in users]}
 
 
 def _type_name(db: Session, b: Business):
@@ -345,7 +346,7 @@ def create_business(body: BusinessIn, db: Session = Depends(get_db), admin: Admi
         raise HTTPException(422, "Capture the business location (GPS) before registering.")
     _check_gps(body.latitude, body.longitude, body.location_accuracy_m, body.location_source)      # refuse a bad position before anything is saved
     type_code = _check_type(db, body.business_type_code)
-    b = Business(business_name=body.business_name, status=PENDING_SETUP, created_by_admin_id=admin.id, business_type_code=type_code, sale_mode=body.sale_mode,
+    b = Business(business_name=body.business_name, status=PENDING_SETUP, created_by_admin_id=admin.id, business_type_code=type_code, sale_mode=body.sale_mode, offering=body.offering,
                  sales_can_see_purchases=body.sales_can_see_purchases, sales_can_see_expenses=body.sales_can_see_expenses)
     _set_gps(b, body.latitude, body.longitude, body.location_accuracy_m, body.location_source)         # new registrations store the position, never the three place ids
     db.add(b)
@@ -401,6 +402,7 @@ class BusinessPatch(BaseModel):
     sales_can_see_expenses: Optional[bool] = None
     business_type_code: Optional[str] = None                # the Administrator may correct the Business Type
     sale_mode: Optional[Literal["CALCULATOR", "ITEMS", "BOTH"]] = None
+    offering: Optional[Literal["GOODS", "SERVICES", "BOTH"]] = None
     latitude: Optional[float] = None                        # capture the GPS position again (or for the first time, for a business registered before the change): send both
     longitude: Optional[float] = None
     location_accuracy_m: Optional[float] = None
@@ -454,6 +456,8 @@ def update_business(business_id: RowId, body: BusinessPatch, db: Session = Depen
         if not body.sale_mode:
             raise HTTPException(422, "Choose how sales are captured: Calculator, Stock / Items, or Both.")
         b.sale_mode = body.sale_mode
+    if "offering" in sent and body.offering:
+        b.offering = body.offering
     if sent & {"latitude", "longitude"}:                                          # the Administrator captures the GPS position (both together)
         _set_gps(b, body.latitude, body.longitude, body.location_accuracy_m, body.location_source)
     for f in ("sales_can_see_purchases", "sales_can_see_expenses"):

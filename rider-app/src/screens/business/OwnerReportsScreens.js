@@ -44,7 +44,7 @@ const ByPerson = ({ rows }) => (
 export function DailyTradeSummaryScreen({ navigation }) {
   const { data } = useBizData(async () => {
     const [a, z] = R.periodBounds('today');
-    return { t: await store.report(a, z), meta: (await store.getData()).meta };
+    return { t: await store.profit(a, z), meta: (await store.getData()).meta };
   });
   if (!data) return <Screen><BackLink onPress={() => navigation.navigate('BusinessHome')} /><Hint>Loading…</Hint></Screen>;
   const { t } = data;
@@ -76,7 +76,7 @@ export function DailyTradeSummaryScreen({ navigation }) {
 export function YesterdayNetProfitScreen({ navigation }) {
   const { data } = useBizData(async () => {
     const [a, z] = R.periodBounds('yesterday');
-    return { t: await store.report(a, z), meta: (await store.getData()).meta };
+    return { t: await store.profit(a, z), meta: (await store.getData()).meta };
   });
   if (!data) return <Screen><BackLink onPress={() => navigation.navigate('BusinessHome')} /><Hint>Loading…</Hint></Screen>;
   const { t } = data;
@@ -108,7 +108,7 @@ export function YesterdayNetProfitScreen({ navigation }) {
 // ------------------------------------------------------------------------------------------ My Business Financial Performance (journey I)
 export function BusinessFinancialPerformanceScreen({ navigation }) {
   const [period, setPeriod] = useState('today');
-  const { data } = useBizData(async () => { const [a, z] = R.periodBounds(period); return { t: await store.report(a, z), meta: (await store.getData()).meta }; }, [period]);
+  const { data } = useBizData(async () => { const [a, z] = R.periodBounds(period); return { t: await store.profit(a, z), meta: (await store.getData()).meta }; }, [period]);
   return (
     <Screen>
       <BackLink onPress={() => navigation.navigate('BusinessHome')} />

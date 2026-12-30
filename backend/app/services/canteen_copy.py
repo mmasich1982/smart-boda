@@ -9,7 +9,7 @@ from decimal import Decimal
 from sqlalchemy.orm import Session
 
 from app.models import canteen as M
-from app.models.business import BusinessStockQuantity
+from app.models.business import BusinessStockQuantity, BusinessStockLine
 
 Level = namedtuple("Level", "outlet_id item_id qty avg_cost expiry")
 MEASURES = {"kg", "kgs", "kilogram", "g", "gram", "grams", "l", "ltr", "litre", "litres", "liter", "ml"}
@@ -44,6 +44,23 @@ def levels(db: Session, business_id, outlet_id=None) -> list:
         ids = split(k)
         if ids and (outlet_id is None or str(ids[0]) == str(outlet_id)):
             out.append(Level(ids[0], ids[1], Decimal(int(v.get("qty_m") or 0)) / 1000, Decimal(str(v.get("avg_cost") or 0)), v.get("expiry")))
+    return out
+
+
+def expiries(db: Session, business_id, outlet_id) -> dict:
+    """{item id: "YYYY-MM-DD"} of the stock actually on the shelf of one outlet, as the phones see it. An item not here goes by the date in the catalogue."""
+    levels_ = {str(v.item_id): v for v in levels(db, business_id, outlet_id)}
+    out = {i: v.expiry for i, v in levels_.items() if v.expiry and v.qty > 0}
+    for line in db.query(BusinessStockLine).filter_by(business_id=business_id, folded=False).order_by(BusinessStockLine.received_at):
+        d = line.data or {}
+        ids = split(d.get("item_id"))
+        if not ids or str(ids[0]) != str(outlet_id) or d.get("type") not in ("OPENING", "RECEIVE", "PURCHASE"):
+            continue
+        item, date_ = str(ids[1]), d.get("expiry")
+        if item not in levels_ or levels_[item].qty <= 0:          # nothing older on the shelf: the new delivery's date counts
+            out.pop(item, None)
+            if date_:
+                out[item] = date_
     return out
 
 

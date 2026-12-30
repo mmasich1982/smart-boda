@@ -23,6 +23,7 @@ class BusinessDailySummary(Base):
     purchases = Column(Numeric(14, 2), nullable=False, default=0, server_default="0")
     expenses = Column(Numeric(14, 2), nullable=False, default=0, server_default="0")
     net_profit = Column(Numeric(14, 2), nullable=False, default=0, server_default="0")        # income - (purchases + expenses), checked on every write
+    stock_paid = Column(Numeric(14, 2), nullable=False, default=0, server_default="0")        # the part of purchases that bought items into stock
     sales_made = Column(Integer, nullable=False, default=0, server_default="0")               # the day has sales when this is above 0 (the "days with sales" count)
     purchases_count = Column(Integer, nullable=False, default=0, server_default="0")
     expenses_count = Column(Integer, nullable=False, default=0, server_default="0")

@@ -13,7 +13,7 @@ export const OWNER_ROUTES = ['DailyTradeSummary', 'YesterdayNetProfit', 'Busines
 export const PURCHASE_ROUTES = ['BusinessPurchases', 'RecordPurchase', 'PurchaseHistory', 'SupplierLipaDetails', 'SupplierLipaReport', 'RecordSupplierPayment', 'SupplierLipaAgeing'];
 export const EXPENSE_ROUTES = ['BusinessExpenses', 'RecordExpense', 'ExpenseHistory'];
 export const ITEM_ROUTES = ['BusinessItems', 'ItemForm', 'StarterItems'];                      // RELEASE 5.5 build 2: Items & Stock
-export const STOCK_TILE_ROUTES = { SuggestedOrder: ['reorder'], ShiftClose: ['shift'], StockReports: ['stockReports'] };
+export const STOCK_TILE_ROUTES = { SuggestedOrder: ['reorder'], ShiftClose: ['shift'], Reports: ['reports'] };
 export const MULTI_BUSINESS_ROUTES = ['BusinessSwitcher', 'AllBusinesses'];       // MULTIPLE BUSINESSES: Owners only (staff belong to one business)
 
 const isOwner = (p) => !!p && p.role === 'OWNER';

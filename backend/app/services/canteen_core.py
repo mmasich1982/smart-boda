@@ -29,6 +29,7 @@ class Actor:
     """Who did it: a business user (USER), a Smart Bizna Administrator (ADMIN), a parent (GUARDIAN), a student (STUDENT) or the system (SYSTEM)."""
     def __init__(self, type_="USER", id_=None, name=None, role=None):
         self.type, self.id, self.name, self.role = type_, (str(id_) if id_ else None), name, role
+        self.items_prices, self.perm = False, None          # set for a staff member: may they change items, and at which outlets
 
     @property
     def is_owner(self):

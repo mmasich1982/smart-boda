@@ -7,6 +7,8 @@
 # Buying prices are never sent to a person without a stock permission.
 # Step 4: a school canteen uses the same routes. Its item list is the canteen catalogue (one entry per outlet, "<outlet id>|<item id>"), so phones send it no items;
 # the quantities held for accepted pre-orders come with the answer.
+import base64
+import binascii
 from datetime import datetime, date, timedelta, timezone
 from typing import List, Optional, Literal
 
@@ -17,9 +19,9 @@ from sqlalchemy.orm import Session
 
 from app.auth import require_admin, get_current_rider
 from app.database import get_db
-from app.models.business import (Business, BusinessStockItem, BusinessStockQuantity, BusinessStockLine, BusinessStockDay, BusinessUserPermission)
+from app.models.business import (Business, BusinessStockItem, BusinessStockQuantity, BusinessStockLine, BusinessStockDay, BusinessUserPermission, BusinessStockPhoto)
 from app.routers.business_ops import Ctx, get_ctx, business_header
-from app.services import team_permissions as TP, canteen_copy as CP, canteen_core as K
+from app.services import team_permissions as TP, canteen_copy as CP, canteen_core as K, line_fingerprints as fp
 
 router = APIRouter(prefix="/business/stock", tags=["business-stock"])
 admin_router = APIRouter(prefix="/admin/businesses", tags=["admin-businesses"], dependencies=[Depends(require_admin)])
@@ -31,7 +33,10 @@ QTY = Field(default=None, ge=-10**12, le=10**12)
 NEEDS = {"ITEM_ADDED": ("items_prices",), "ITEM_CHANGED": ("items_prices",), "OPENING": ("receive_stock",), "RECEIVE": ("receive_stock",),
          "PURCHASE": ("receive_stock",), "SALE": ("sell",), "VOID": ("sell", "receive_stock"), "WRITEOFF": ("writeoff",),
          "COUNT_REQUEST": ("count_stock",), "COUNT": (), "COUNT_REJECTED": ()}
-DAYS_KEPT, IDS_KEPT, DAYS_SENT = 366, 180, 92
+DAYS_KEPT, IDS_KEPT, DAYS_SENT = 366, 92, 124        # 124: this month and the 3 before it, as the phone keeps
+MAX_PHOTOS = 2000
+COST_DAY_KEYS = ("sold_cost", "lost_cost")
+PHOTO_ID = r"^[a-f0-9]{16,64}$"
 
 
 class ItemIn(BaseModel):
@@ -43,6 +48,7 @@ class ItemIn(BaseModel):
     price: float = Field(gt=0, le=100_000_000)
     reorder: Optional[float] = Field(default=None, ge=0, le=1_000_000)
     active: bool = True
+    photo: Optional[str] = Field(default=None, max_length=64)
     updated_at: datetime
 
 
@@ -56,6 +62,7 @@ class LineIn(BaseModel):
     qty_m: Optional[int] = QTY
     counted_m: Optional[int] = Field(default=None, ge=0, le=10**12)
     cost: Optional[float] = Field(default=None, ge=0, le=100_000_000)
+    price: Optional[float] = Field(default=None, ge=0, le=100_000_000)
     expiry: Optional[date] = None
     reason: Optional[str] = Field(default=None, max_length=40)
     ref: Optional[str] = Field(default=None, max_length=64)
@@ -103,13 +110,11 @@ def _perms(db, c: Ctx):
 
 
 def _may(db, c: Ctx, perms, needed, when) -> bool:
-    """Held now, or the line was made before this person's permissions were last changed (unsent work is kept)."""
+    """Held now, or the person HAD it and the line was made before it was taken away (unsent work is kept). A permission never held accepts nothing, whatever the date says."""
     if c.is_owner or any(perms.get(p) for p in needed):
         return True
-    if not needed:
-        return False
     row = db.query(BusinessUserPermission).filter_by(business_user_id=c.bu.id).first()
-    return bool(row and row.changed_at and _aware(when) < _aware(row.changed_at))
+    return any(t and _aware(when) < _aware(t) for t in (TP.held_until(row, p) for p in needed))
 
 
 def _without_cost(d: dict) -> dict:
@@ -131,9 +136,11 @@ def get_stock(c: Ctx = Depends(stock_ctx), db: Session = Depends(get_db)):
         lines = [_without_cost(x) for x in lines]
         qdata = {k: _without_cost(v) if isinstance(v, dict) else v for k, v in qdata.items()}
     days = {}
-    if c.is_owner or perms.get("view_reports"):
+    if c.is_owner or perms.get("receive_stock") or perms.get("items_prices"):     # for the suggested order; reports are the Owner's only
         since = date.today() - timedelta(days=DAYS_SENT)
         days = {d.day.isoformat(): d.data for d in db.query(BusinessStockDay).filter(BusinessStockDay.business_id == bid, BusinessStockDay.day >= since)}
+        if not costs:
+            days = {day: {i: {k: v for k, v in row.items() if k not in COST_DAY_KEYS} for i, row in items_.items()} for day, items_ in days.items()}
     extra = {}
     if _is_canteen(c):
         items = CP.stock_items(db, bid, _canteen_outlets(db, c))
@@ -165,9 +172,11 @@ def push_stock(body: PushIn, c: Ctx = Depends(stock_ctx), db: Session = Depends(
             row.data, row.saved_at, row.updated_by = it.model_dump(mode="json"), _aware(it.updated_at), who["name"]
         out["items"].append(it.id)
     have = {r[0] for r in db.query(BusinessStockLine.line_id).filter(BusinessStockLine.business_id == bid, BusinessStockLine.line_id.in_([x.id for x in body.lines]))}
+    copy = db.query(BusinessStockQuantity).filter_by(business_id=bid).first()
+    seen = copy.recent_line_fingerprints if copy else None
     received = _now()
     for n, ln in enumerate(body.lines):
-        if ln.id in have:                                                   # sent before: counted once
+        if ln.id in have or fp.contains(seen, ln.id):                       # sent before: counted once
             out["lines"].append(ln.id)
             continue
         if not _may(db, c, perms, NEEDS[ln.type], ln.at):
@@ -187,6 +196,44 @@ def push_stock(body: PushIn, c: Ctx = Depends(stock_ctx), db: Session = Depends(
     return out
 
 
+class PhotoIn(BaseModel):
+    id: str = Field(pattern=PHOTO_ID)
+    data: str = Field(min_length=100, max_length=200_000)
+
+
+@router.post("/photos")
+def put_photo(body: PhotoIn, c: Ctx = Depends(stock_ctx), db: Session = Depends(get_db)):
+    """One small JPEG taken on a phone. Only a person who may change items can add one."""
+    perms, _costs = _perms(db, c)
+    if not (c.is_owner or perms.get("items_prices")):
+        raise HTTPException(403, {"code": "NOT_ALLOWED", "message": "Items and prices has not been allowed for you."})
+    if _is_canteen(c):
+        raise HTTPException(422, {"code": "USE_CATALOGUE", "message": "Canteen pictures are kept with the canteen items."})
+    try:
+        raw = base64.b64decode(body.data, validate=True)
+    except (ValueError, binascii.Error):
+        raw = b""
+    if not raw.startswith(b"\xff\xd8\xff"):
+        raise HTTPException(422, {"code": "BAD_PICTURE", "message": "That is not a JPEG picture."})
+    if not db.query(BusinessStockPhoto.photo_id).filter_by(business_id=c.biz.id, photo_id=body.id).first():
+        if db.query(BusinessStockPhoto).filter_by(business_id=c.biz.id).count() >= MAX_PHOTOS:
+            raise HTTPException(422, {"code": "TOO_MANY", "message": "This business has reached its picture limit."})
+        db.add(BusinessStockPhoto(business_id=c.biz.id, photo_id=body.id, data=body.data, saved_at=_now()))
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+    return {"id": body.id}
+
+
+@router.get("/photos")
+def get_photos(ids: str, c: Ctx = Depends(stock_ctx), db: Session = Depends(get_db)):
+    """The pictures asked for (at most 20 a call), for any member of this business."""
+    wanted = [x for x in ids.split(",") if x][:20]
+    rows = db.query(BusinessStockPhoto).filter(BusinessStockPhoto.business_id == c.biz.id, BusinessStockPhoto.photo_id.in_(wanted)).all()
+    return {"business_id": str(c.biz.id), "photos": {r.photo_id: r.data for r in rows}}
+
+
 @router.put("/quantities")
 def put_quantities(body: QuantitiesIn, c: Ctx = Depends(stock_ctx), db: Session = Depends(get_db)):
     if not c.is_owner:
@@ -200,9 +247,9 @@ def put_quantities(body: QuantitiesIn, c: Ctx = Depends(stock_ctx), db: Session 
         q = BusinessStockQuantity(business_id=bid, version=0, data={}, as_of=_now())
         db.add(q)
     q.version, q.data, q.as_of = body.version + 1, body.data, _now()
-    if body.folded:
-        db.query(BusinessStockLine).filter(BusinessStockLine.business_id == bid, BusinessStockLine.line_id.in_(body.folded)) \
-          .update({"folded": True, "data": None}, synchronize_session=False)
+    if body.folded:                                     # the day's record holds the figures now: the lines go, only an 8-byte fingerprint of each stays
+        q.recent_line_fingerprints = fp.add(q.recent_line_fingerprints, date.today(), body.folded, IDS_KEPT)
+        db.query(BusinessStockLine).filter(BusinessStockLine.business_id == bid, BusinessStockLine.line_id.in_(body.folded)).delete(synchronize_session=False)
     for key, data in body.days.items():
         try:
             day = date.fromisoformat(key)
@@ -214,8 +261,6 @@ def put_quantities(body: QuantitiesIn, c: Ctx = Depends(stock_ctx), db: Session 
         else:
             row.data = data
     db.query(BusinessStockDay).filter(BusinessStockDay.business_id == bid, BusinessStockDay.day < date.today() - timedelta(days=DAYS_KEPT)).delete(synchronize_session=False)
-    db.query(BusinessStockLine).filter(BusinessStockLine.business_id == bid, BusinessStockLine.folded.is_(True),
-                                       BusinessStockLine.received_at < _now() - timedelta(days=IDS_KEPT)).delete(synchronize_session=False)
     try:
         db.commit()
     except IntegrityError:

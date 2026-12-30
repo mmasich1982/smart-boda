@@ -53,6 +53,9 @@ def save(db: Session, biz, bu: BusinessUser, changes: dict, changed_by: str) -> 
         row = BusinessUserPermission(business_user_id=bu.id, business_id=biz.id, **current)
         db.add(row)
     now = datetime.now(timezone.utc)
+    removed = dict(row.removed_at or {})
+    removed.update({p: now.isoformat() for p, value in changes.items() if current[p] and not value})
+    row.removed_at = removed
     canteen = None
     if biz.business_type_code == CANTEEN_TYPE:
         canteen = db.query(CanteenUserPerm).filter_by(business_user_id=bu.id).first()
@@ -68,6 +71,12 @@ def save(db: Session, biz, bu: BusinessUser, changes: dict, changed_by: str) -> 
     row.changed_by, row.changed_at = changed_by, now
     db.flush()
     return load(db, bu, biz.business_type_code)
+
+
+def held_until(row, permission):
+    """When this permission was last taken away from the person, or None if it never was."""
+    t = (getattr(row, "removed_at", None) or {}).get(permission) if row else None
+    return datetime.fromisoformat(t) if t else None
 
 
 def may_sell(db: Session, biz, bu: BusinessUser, when=None) -> bool:
@@ -86,7 +95,6 @@ def may_sell(db: Session, biz, bu: BusinessUser, when=None) -> bool:
 
 
 COST_KEYS = {"cost", "margin", "avg_cost", "unit_cost", "value"}           # report columns that are, or are worked out from, buying prices
-COST_REPORTS = {"profit", "audit"}                                           # whole reports about costs (the audit trail repeats received prices)
 
 
 def without_costs(report: dict) -> dict:

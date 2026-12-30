@@ -1,12 +1,16 @@
 // admin-console/src/pages/canteen/Wallet.jsx
-// Wallet: balances (reports/wallet-liability), a student ledger (reports/wallet-statement) and the ONE-OFF opening balance.
+// Wallet: the students' balances, one student's latest wallet movements, and the ONE-OFF opening balance. (Reports are on the Owner's phone only.)
 // The Smart Bizna Admin has NO top-up and NO refund here: those belong to the school's own staff and Owner.
 import React, { useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { getReport, getStudentWallet, listStudents, postOpeningBalance, newClientId } from '../../api/canteen';
+import { getStudentWallet, listStudents, postOpeningBalance, newClientId } from '../../api/canteen';
 import { useCanteenResource, asList, errMsg } from './useCanteenResource';
 import { Resource, Notice, Field, Loading, ErrorBox, money } from './ui';
 import ReportTable from './ReportTable';
+
+const cols = (...pairs) => pairs.map(([key, label]) => ({ key, label }));
+const BALANCE_COLUMNS = cols(['student', 'Student'], ['admission_no', 'Adm no'], ['balance', 'Balance'], ['held', 'Held for pre-orders']);
+const MOVEMENT_COLUMNS = cols(['when', 'When'], ['kind', 'Kind'], ['amount', 'Amount'], ['balance_after', 'Balance'], ['receipt_no', 'Receipt'], ['note', 'Note']);
 
 function StudentPicker({ businessId, value, onChange }) {
   const [q, setQ] = useState('');
@@ -30,12 +34,14 @@ function StudentPicker({ businessId, value, onChange }) {
 }
 
 function Balances({ businessId }) {
-  const res = useCanteenResource(() => getReport(businessId, 'wallet-liability'), [businessId]);
+  const res = useCanteenResource(() => listStudents(businessId, { limit: 5000 }), [businessId]);
+  const rows = asList(res.data, 'students').filter((s) => Number(s.wallet_balance))
+    .map((s) => ({ student: s.full_name, admission_no: s.admission_no, balance: Number(s.wallet_balance), held: Number(s.held_amount) || 0 }));
   return (
     <div>
       <p className="muted">What the canteen owes students: the wallet money held for them.</p>
       <button className="secondary" onClick={res.refresh} style={{ marginBottom: 10 }}>Refresh</button>
-      <Resource res={res}>{(d) => <div className="cn-card"><ReportTable data={d} empty="No wallet balances yet." /></div>}</Resource>
+      <Resource res={res}>{() => <div className="cn-card"><ReportTable data={{ columns: BALANCE_COLUMNS, rows, totals: {} }} empty="No wallet balances yet." /></div>}</Resource>
     </div>
   );
 }
@@ -43,12 +49,12 @@ function Balances({ businessId }) {
 function Ledger({ businessId }) {
   const [studentId, setStudentId] = useState('');
   const [shown, setShown] = useState('');
-  const stmt = useCanteenResource(() => (shown ? getReport(businessId, 'wallet-statement', { student_id: shown }) : Promise.resolve(null)), [businessId, shown]);
-  const summary = useCanteenResource(() => (shown ? getStudentWallet(businessId, shown) : Promise.resolve(null)), [businessId, shown]);
-  const s = summary.data;
+  const wallet = useCanteenResource(() => (shown ? getStudentWallet(businessId, shown) : Promise.resolve(null)), [businessId, shown]);
+  const s = wallet.data;
+  const rows = ((s && s.txns) || []).map((t) => ({ when: t.at, kind: t.kind, amount: t.amount, balance_after: t.balance_after, receipt_no: t.receipt_no, note: t.note }));
   return (
     <div>
-      <p className="muted">Every wallet movement for one student, with receipt numbers.</p>
+      <p className="muted">One student's latest wallet movements, with receipt numbers.</p>
       <div className="cn-card cn-row">
         <StudentPicker businessId={businessId} value={studentId} onChange={setStudentId} />
         <button className="cn-btn" disabled={!studentId} onClick={() => setShown(studentId)}>Show ledger</button>
@@ -56,17 +62,18 @@ function Ledger({ businessId }) {
       {!shown && <div className="cn-empty">Choose a student to see the ledger.</div>}
       {shown && (
         <div className="cn-card">
-          {summary.loading && !s && <Loading />}
+          {wallet.loading && !s && <Loading />}
+          {wallet.error && <ErrorBox message={wallet.error} onRetry={wallet.refresh} />}
           {s && typeof s === 'object' && (
-            <p>
-              <span className="cn-badge green">Balance {money(s.balance)}</span>{' '}
-              <span className="cn-badge gold">Held {money(s.held)}</span>{' '}
-              <span className="cn-badge">Points {s.points ?? 0}</span>
-            </p>
+            <>
+              <p>
+                <span className="cn-badge green">Balance {money(s.balance)}</span>{' '}
+                <span className="cn-badge gold">Held {money(s.held)}</span>{' '}
+                <span className="cn-badge">Points {s.points ?? 0}</span>
+              </p>
+              <ReportTable data={{ columns: MOVEMENT_COLUMNS, rows, totals: {} }} empty="No wallet movements for this student." />
+            </>
           )}
-          {stmt.loading && !stmt.data && <Loading />}
-          {stmt.error && <ErrorBox message={stmt.error} onRetry={stmt.refresh} />}
-          {stmt.data && <ReportTable data={stmt.data} empty="No wallet movements for this student." />}
         </div>
       )}
     </div>

@@ -55,11 +55,13 @@ def merge_summaries(items, users=()) -> dict:
     """Add summary rows (dicts: a business-day row, a person's row, or an own-view row) into the totals shape of npf.compute, plus by_person with every figure and days_with_sales.
     Income is the sum of the rows' income; money is added in whole cents."""
     by = {m: {"count": 0, "c": 0} for m in METHODS}
+    stock_paid = 0
     income = purchases = expenses = sales_made = pcount = ecount = 0
     groups, person, sale_days = {}, {}, set()
     for u in users:
         person[str(u["id"])] = _person_row({"user_id": u["id"], "full_name": u.get("full_name"), "role": u.get("role")})
     for s in items:
+        stock_paid += _c(s.get("stock_paid"))
         income += _c(s.get("income")); purchases += _c(s.get("purchases")); expenses += _c(s.get("expenses")); sales_made += int(s.get("sales_made") or 0)
         pcount += int(s.get("purchases_count") or 0); ecount += int(s.get("expenses_count") or 0)
         if int(s.get("sales_made") or 0) > 0 and s.get("day"):
@@ -84,7 +86,7 @@ def merge_summaries(items, users=()) -> dict:
     pcts = npf._largest_remainder([by[m]["c"] for m in METHODS], methods_total)
     lines = ([{"label": "Purchases", "c": purchases}] if purchases else []) + sorted(groups.values(), key=lambda g: (-g["c"], g["label"]))
     cp = npf._largest_remainder([l["c"] for l in lines], purchases + expenses)
-    return {"income": npf.money(income), "purchases": npf.money(purchases), "expenses": npf.money(expenses), "net_profit": npf.money(net), "sales_made": sales_made,
+    return {"income": npf.money(income), "purchases": npf.money(purchases), "stock_paid": npf.money(stock_paid), "expenses": npf.money(expenses), "net_profit": npf.money(net), "sales_made": sales_made,
             "purchases_count": pcount, "expenses_count": ecount, "days_with_sales": len(sale_days),
             "by_payment_method": [{"method": m, "label": METHOD_LABEL[m], "count": by[m]["count"], "amount": npf.money(by[m]["c"]), "percent": pcts[i]} for i, m in enumerate(METHODS) if m != "WALLET" or by[m]["count"]],
             "total_received": npf.money(income),
@@ -94,7 +96,7 @@ def merge_summaries(items, users=()) -> dict:
 
 def _row_from_merged(day: date, m: dict) -> dict:
     """A merged result in the shape stored in business_daily_summary and sent to the phones."""
-    return {"day": day.isoformat() if isinstance(day, date) else str(day), "income": m["income"], "purchases": m["purchases"], "expenses": m["expenses"], "net_profit": m["net_profit"],
+    return {"day": day.isoformat() if isinstance(day, date) else str(day), "income": m["income"], "purchases": m["purchases"], "stock_paid": m.get("stock_paid", 0), "expenses": m["expenses"], "net_profit": m["net_profit"],
             "sales_made": m["sales_made"], "purchases_count": m["purchases_count"], "expenses_count": m["expenses_count"],
             "by_payment_method": [{"method": x["method"], "count": x["count"], "amount": x["amount"]} for x in m["by_payment_method"]],
             "cost_breakdown": [{"label": x["label"], "amount": x["amount"]} for x in m["cost_breakdown"]],
@@ -132,7 +134,7 @@ def summary_dicts(rows, users=None):
     out = []
     for r in rows:
         d = _detail_of(r, users)
-        out.append({"day": r.day.isoformat(), "income": float(r.income), "purchases": float(r.purchases), "expenses": float(r.expenses), "net_profit": float(r.net_profit),
+        out.append({"day": r.day.isoformat(), "income": float(r.income), "purchases": float(r.purchases), "stock_paid": float(r.stock_paid or 0), "expenses": float(r.expenses), "net_profit": float(r.net_profit),
                     "sales_made": r.sales_made, "purchases_count": r.purchases_count, "expenses_count": r.expenses_count, "by_payment_method": d.get("by_payment_method", []),
                     "cost_breakdown": d.get("cost_breakdown", []), "by_person": d.get("by_person", []), "updated_at": r.updated_at.isoformat() if r.updated_at else None})
     return out
@@ -149,7 +151,7 @@ class _Lines:
         for kind, M in ((SALE, BusinessSale), (PURCHASE, BusinessPurchase), (EXPENSE, BusinessExpense)):
             for r in db.query(M).filter(M.business_id == business_id).all():
                 self.recs.append((r, {"id": r.id, "kind": kind, "user_id": r.user_id, "total": r.total, "payment_method": getattr(r, "payment_method", None), "status": r.status,
-                                      "trading_at": r.trading_at, "details": getattr(r, "details", None)}))
+                                      "trading_at": r.trading_at, "details": getattr(r, "details", None), "stock": npf.buys_stock(r) if kind == PURCHASE else False}))
         sale_of = {l.id: l.sale_id for l in db.query(BusinessLipaLaterRecord).filter(BusinessLipaLaterRecord.business_id == business_id).all()}
         purchase_of = {l.id: l.purchase_id for l in db.query(BusinessSupplierLipaRecord).filter(BusinessSupplierLipaRecord.business_id == business_id).all()}
         self.pays = [(p, {"record_id": sale_of.get(p.lipa_later_id), "amount": p.amount_ksh, "received_by": p.business_user_id, "trading_at": p.paid_at or p.created_at})
@@ -176,7 +178,7 @@ class _Lines:
             n = lambda k: sum(1 for d in real if d["kind"] == k)  # noqa: E731
             person = {"user_id": str(u.id), "full_name": u.full_name, "role": u.role, "income": t["income"], "sales_count": t["sales_made"], "purchases": t["purchases"], "expenses": t["expenses"],
                       "purchases_count": n(PURCHASE), "expenses_count": n(EXPENSE)}
-            items.append({"day": day.isoformat(), "income": t["income"], "purchases": t["purchases"], "expenses": t["expenses"], "sales_made": t["sales_made"],
+            items.append({"day": day.isoformat(), "income": t["income"], "purchases": t["purchases"], "stock_paid": t["stock_paid"], "expenses": t["expenses"], "sales_made": t["sales_made"],
                           "purchases_count": n(PURCHASE), "expenses_count": n(EXPENSE), "by_payment_method": [{"method": m["method"], "count": m["count"], "amount": m["amount"]} for m in t["by_payment_method"]],
                           "cost_breakdown": [{"label": c["label"], "amount": c["amount"]} for c in t["cost_breakdown"]], "by_person": [person]})
         return items
@@ -185,7 +187,7 @@ class _Lines:
 def _store(db: Session, business_id, day: date, merged: dict):
     row = db.query(BusinessDailySummary).filter_by(business_id=business_id, day=day).first()
     r = _row_from_merged(day, merged)
-    vals = dict(income=Decimal(_c(r["income"])) / 100, purchases=Decimal(_c(r["purchases"])) / 100, expenses=Decimal(_c(r["expenses"])) / 100,
+    vals = dict(stock_paid=Decimal(_c(r.get("stock_paid"))) / 100, income=Decimal(_c(r["income"])) / 100, purchases=Decimal(_c(r["purchases"])) / 100, expenses=Decimal(_c(r["expenses"])) / 100,
                 net_profit=Decimal(_c(r["income"]) - _c(r["purchases"]) - _c(r["expenses"])) / 100, sales_made=r["sales_made"], purchases_count=r["purchases_count"],
                 expenses_count=r["expenses_count"], detail_bin=sc.encode(r["by_payment_method"], r["cost_breakdown"], r["by_person"]), detail=None)
     if row is None:

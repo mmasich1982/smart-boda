@@ -22,6 +22,7 @@ import { KENYA_MSISDN, cleanMobile } from '../utils/setupProfileLogic';
 import { maySell, mayReceiveStock, mayDo, seesCosts, hasItemList } from '../utils/saleModes';
 import * as S from './stockEngine';
 import * as SS from './stockSync';
+import { sha256Hex } from './sha256';
 import * as R from './businessReportUtils';
 import * as D from './businessDaily';
 
@@ -49,6 +50,8 @@ const rule = (code, message) => { throw new BusinessRuleError(code, message); };
 const emptyData = () => ({ sales: [], purchases: [], expenses: [], payments: [], supplierPayments: [], users: [], daily: {}, meta: { snapshotSince: null, mineSince: null } });
 const rid = (prefix) => `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 const clone = (o) => JSON.parse(JSON.stringify(o));
+const buysStock = (r) => r.kind === 'PURCHASE' && (r.items || []).some((i) => i && i.item_id);        // bought on the Stock / Items tab
+const PHOTO_KEY = 'biz_photo_v1';
 
 /**
  * @param {{kv:{get:Function,set:Function}, enqueue:(item:object)=>Promise<any>, now?:()=>number,
@@ -74,7 +77,7 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
     if (!me || (me.business_id != null && String(me.business_id).trim().toLowerCase() !== BID)) rule('BUSINESS_MISMATCH', 'This profile is for a different business and was not saved.');   // never file B's profile under A (a partial update that names no business merges into this one)
     const old = await getProfile();
     const next = { ...(old || {}), ...me, business_id: (me.business_id != null ? String(me.business_id).trim().toLowerCase() : (old && old.business_id)) || undefined, fetchedAt: now() };
-    const changed = !old || ['role', 'business_id', 'business_name', 'active', 'can_see_purchases', 'can_see_expenses', 'business_type_code', 'business_type_name', 'sale_mode', 'permissions', 'can_see_costs']
+    const changed = !old || ['role', 'business_id', 'business_name', 'active', 'can_see_purchases', 'can_see_expenses', 'business_type_code', 'business_type_name', 'sale_mode', 'offering', 'permissions', 'can_see_costs']
       .some((k) => JSON.stringify(old[k]) !== JSON.stringify(next[k]));
     await write(K(PROFILE_KEY), next);
     return { changed, profile: next };
@@ -106,7 +109,7 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
   function inputsFrom(d, p) {
     const users = (d.users || []).map((u) => ({ id: u.id, full_name: u.full_name, role: u.role }));
     if (p && !users.some((u) => String(u.id) === String(p.business_user_id))) users.push({ id: p.business_user_id, full_name: p.full_name, role: p.role });
-    const rec = (r) => ({ id: r.client_id, kind: r.kind, user_id: r.recorded_by && r.recorded_by.user_id, total: r.total, payment_method: r.payment_method || null, status: r.status, trading_at: r.trading_at, details: r.details || null });
+    const rec = (r) => ({ id: r.client_id, kind: r.kind, user_id: r.recorded_by && r.recorded_by.user_id, total: r.total, payment_method: r.payment_method || null, status: r.status, trading_at: r.trading_at, details: r.details || null, stock: buysStock(r) });
     const records = [...d.sales, ...d.purchases, ...d.expenses].map(rec);
     const pay = (x, key) => ({ record_id: x[key], amount: x.amount, received_by: x.received_by && x.received_by.user_id, trading_at: x.trading_at });
     return { records, payments: d.payments.map((x) => pay(x, 'sale_client_id')), supplierPayments: (d.supplierPayments || []).map((x) => pay(x, 'purchase_client_id')), users };
@@ -228,11 +231,87 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
   /** Sold, received and written off per item since `from`, from the daily records and whatever is not in them yet. */
   async function stockMovement(from) {
     const p = await getProfile();
-    if (!p || !mayDo(p, 'view_reports')) return {};
+    if (!p || !(mayDo(p, 'receive_stock') || mayDo(p, 'items_prices'))) return {};
     const st = await getStock();
     const unsent = new Set(st.outbox);
     const seen = new Set((st.unfolded || []).map((l) => l.id));
     return SS.movement(st.days, [...(st.unfolded || []), ...st.moves.filter((m) => unsent.has(m.id) && !seen.has(m.id))], from);
+  }
+
+  // ---------------------------------------------------------------------------------------------- item pictures (kept on the phone, shared through the server)
+  const photoKey = (id) => K(`${PHOTO_KEY}_${id}`);
+  const readPhoto = async (id) => read(photoKey(id), null);
+  /** Keeps a picture just taken (a small JPEG, base64) and returns its id, to be put on the item. */
+  const savePhoto = (data) => oneAtATime(async () => {
+    may(await getProfile(), 'items_prices');
+    const id = sha256Hex(data).slice(0, 32);
+    await write(photoKey(id), { data });
+    const st = await getStock();
+    if (!st.photoOutbox.includes(id)) st.photoOutbox.push(id);
+    await saveStock(st); stockChanged();
+    return id;
+  });
+  /** {id: data address} of the pictures this phone holds. */
+  async function getPhotos(ids) {
+    const out = {};
+    for (const id of new Set(ids.filter(Boolean))) { const v = await readPhoto(id); if (v && v.data) out[id] = `data:image/jpeg;base64,${v.data}`; }
+    return out;
+  }
+  async function sendPhotos(api) {                                     // a picture that cannot go now stays for next time, and never holds up the stock
+    if (!api.putPhoto) return;
+    for (const id of (await getStock()).photoOutbox) {
+      const v = await readPhoto(id);
+      try { if (v) await api.putPhoto(businessId, { id, data: v.data }); } catch (e) { const code = e && e.response && e.response.status; if (code !== 403 && code !== 422) continue; }
+      await oneAtATime(async () => { const st = await getStock(); st.photoOutbox = st.photoOutbox.filter((x) => x !== id); await write(K(STOCK_KEY), st); });
+    }
+  }
+  async function fetchPhotos(api) {
+    if (!api.getPhotos) return;
+    const missing = [];
+    for (const id of new Set(Object.values((await getStock()).items).map((i) => i.photo).filter(Boolean))) if (!(await readPhoto(id))) missing.push(id);
+    try {
+      for (let n = 0; n < missing.length; n += 20) {
+        const res = await api.getPhotos(businessId, missing.slice(n, n + 20));
+        if (String(res.business_id).toLowerCase() !== BID) return;
+        for (const [id, data] of Object.entries(res.photos || {})) await write(photoKey(id), { data });
+      }
+    } catch { /* offline again: they come with the next sync */ }
+  }
+
+  /** Totals for a period with the cost of the items in the profit (the Owner of a business that keeps items). */
+  async function profit(startMs, endMs) {
+    const t = await report(startMs, endMs);
+    const p = await getProfile();
+    if (!isOwner(p) || !hasItemList(p)) return t;
+    const st = await getStock();
+    const from = R.eatDateString(startMs), to = R.eatDateString(endMs - 1);
+    let cogs = 0, lost = 0; const unpriced = new Set();
+    Object.entries(SS.daysHere(st)).forEach(([day, rows]) => {
+      if (day < from || day > to) return;
+      Object.entries(rows).forEach(([id, row]) => {
+        cogs += row.sold_cost || 0; lost += row.lost_cost || 0;
+        const item = st.items[id];
+        if (item && item.kind !== 'SERVICE' && row.sold > 0 && (item.avg_cost === null || item.avg_cost === undefined)) unpriced.add(item.name);
+      });
+    });
+    return { ...R.adjustProfit(t, { cogs, lost }), unpriced: [...unpriced] };
+  }
+
+  /** Everything this phone holds that the reports are worked out from, for the days `from`..`to` (YYYY-MM-DD), never older than the phone keeps. The Owner only. */
+  async function reportData(from, to) {
+    const p = await getProfile();
+    if (!isOwner(p)) rule('TILE_NOT_ALLOWED', 'Reports are for the Business Owner only.');
+    const today = todayStr();
+    const earliest = R.eatDateString(R.retentionCutoffMs(now()));
+    const first = from < earliest ? earliest : from;
+    const a = D.dayBounds(first)[0], z = D.dayBounds(to)[1];
+    const byDay = new Map();
+    (await summariesInRange(a, z)).forEach((s) => byDay.set(s.day, [...(byDay.get(s.day) || []), s]));
+    const sums = [...byDay].map(([day, rows]) => ({ ...D.mergeSummaries(rows, []), day }));
+    const d = await getData();
+    const st = await getStock();
+    return { from: first, to, today, earliest, sums, items: Object.values(st.items), days: SS.daysHere(st), moves: st.moves || [], users: inputsFrom(d, p).users.concat(d.users || []),
+      debts: await lipaCustomers(), supplierDebts: await supplierLipaList(), profit: await profit(a, z), asOf: st.as_of || null, unsent: (st.outbox || []).length };
   }
 
   /** Send this phone's stock changes, fetch everyone else's, and (the Owner's phone) fold them into the server's copy. The network is never used while a sale waits. */
@@ -242,6 +321,7 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
     syncing = (async () => {
       const p = await getProfile();
       if (!p || p.active === false || !hasItemList(p)) return { skipped: true };
+      await sendPhotos(api);
       for (;;) {                                                                      // send, at most 500 at a time
         const st = await oneAtATime(getStock);
         const unsent = new Set(st.outbox);
@@ -273,6 +353,7 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
           await oneAtATime(async () => write(K(STOCK_KEY), SS.rebuild(await getStock(), server)));
         } catch (e) { if (!(e && e.response && e.response.status === 409)) throw e; }      // another phone got there first: the next sync sorts it out
       }
+      await fetchPhotos(api);
       return { ok: true };
     })().finally(() => { syncing = null; });
     return syncing;
@@ -376,7 +457,7 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
     ['sales', 'purchases', 'expenses'].forEach((k) => d[k].forEach((r) => {
       saleIds.set(r.client_id, r.client_id);
       records.push({ id: r.client_id, kind: r.kind, user_id: r.recorded_by && r.recorded_by.user_id, total: r.total, payment_method: r.payment_method || null,
-        status: r.status, trading_at: r.trading_at, details: r.details || null });
+        status: r.status, trading_at: r.trading_at, details: r.details || null, stock: buysStock(r) });
     }));
     const payments = d.payments.map((x) => ({ record_id: x.sale_client_id, amount: x.amount, received_by: x.received_by && x.received_by.user_id, trading_at: x.trading_at }));
     const supplierPayments = (d.supplierPayments || []).map((x) => ({ record_id: x.purchase_client_id, amount: x.amount, received_by: x.received_by && x.received_by.user_id, trading_at: x.trading_at }));
@@ -818,5 +899,5 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
     reportInputs, report, myTotals, homeToday, lipaCustomers, recordLipaPayment, supplierLipaList, recordSupplierPayment, purchaseSpent, canChange, correctRecord, voidRecord, transactions, buildStatement, closeDays, historyView, periodTotals, transactionsView, summariesInRange,
     listStatements, saveStatement, listRequests, requestStatement, mergeBundle, applyRequests, runRetention, clearAll,
     listNotifications, unreadNotificationCount, markNotificationsRead,
-    listItems, itemHistory, checkStockSale, takeStockSale, returnStock, stockInfo, stockMovement, syncStock, decideCount, addItem, updateItem, receiveStock, writeOffStock, countStock };
+    listItems, itemHistory, savePhoto, getPhotos, profit, reportData, checkStockSale, takeStockSale, returnStock, stockInfo, stockMovement, syncStock, decideCount, addItem, updateItem, receiveStock, writeOffStock, countStock };
 }

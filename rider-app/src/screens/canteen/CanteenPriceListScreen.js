@@ -23,7 +23,7 @@ export default function CanteenPriceListScreen({ navigation }) {
   const [msg, setMsg] = useState(null);
   const save = useSubmit('prices');
   const outlets = c.outlets.filter((o) => o.active !== false);
-  const sup = useLoad(async () => (c.client && c.online ? asList(await c.client.get('/suppliers')).filter((x) => x.active !== false) : []), [c.client, c.online]);
+  const sup = useLoad(async () => (c.client && c.online ? asList(await c.client.get('/suppliers').catch(() => [])).filter((x) => x.active !== false) : []), [c.client, c.online]);
   const detail = useLoad(async () => (item && c.online ? c.client.get(`/items/${item.id}`).catch(() => null) : null), [item && item.id, c.online]);
 
   useEffect(() => {

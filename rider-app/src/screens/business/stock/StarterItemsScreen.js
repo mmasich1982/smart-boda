@@ -1,4 +1,4 @@
-//rider-app/src/screens/business/stock/StarterItemsScreen.js
+// rider-app/src/screens/business/stock/StarterItemsScreen.js
 // SMART BIZNA RELEASE 5.5 build 2: tick what the business sells from its type's starter list, and give each a price (and, if stock may be received, how many there are).
 import React, { useState } from 'react';
 import { Alert, Text, TouchableOpacity, View } from 'react-native';
@@ -7,13 +7,15 @@ import store, { BusinessRuleError } from '../../../offline/businessRepository';
 import { useBizData, useBusinessProfile } from '../../../hooks/useBusiness';
 import { mayDo } from '../../../utils/saleModes';
 import { starterFor } from '../../../utils/starterLists';
+import { offeringOf } from '../../../utils/categories';
 
 export default function StarterItemsScreen({ navigation }) {
   const { profile } = useBusinessProfile();
   const { data, reload } = useBizData(() => store.listItems(), [profile && profile.business_id], { pollMs: 0 });
   const [ticked, setTicked] = useState({}), [busy, setBusy] = useState(false);
   const have = new Set((data || []).map((i) => i.name.toLowerCase()));
-  const rows = starterFor(profile).filter((r) => !have.has(r.name.toLowerCase()));
+  const offer = offeringOf(profile);
+  const rows = starterFor(profile).filter((r) => !have.has(r.name.toLowerCase()) && (offer === 'BOTH' || (r.kind === 'SERVICE') === (offer === 'SERVICES')));
   const chosen = rows.filter((r) => ticked[r.name]);
   const set = (name, patch) => setTicked((t) => ({ ...t, [name]: { ...t[name], ...patch } }));
 

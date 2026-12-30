@@ -12,7 +12,7 @@ import { asList } from '../../utils/canteenRules';
 
 export const PERM_FLAGS = [
   ['can_sell', 'perm.can_sell'], ['can_manage_students', 'perm.can_manage_students'], ['can_topup', 'perm.can_topup'], ['can_receive_stock', 'perm.can_receive_stock'],
-  ['can_writeoff', 'perm.can_writeoff'], ['can_count', 'perm.can_count'], ['can_preorder', 'perm.can_preorder'], ['can_view_reports', 'perm.can_view_reports'],
+  ['can_writeoff', 'perm.can_writeoff'], ['can_count', 'perm.can_count'], ['can_preorder', 'perm.can_preorder'],
 ];
 
 function Switch({ on, label, onPress }) {

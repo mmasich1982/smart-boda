@@ -13,6 +13,7 @@ import { useSubmit } from '../../hooks/useSubmit';
 import { OfflineNote, ChoiceChips } from '../../components/canteen/CanteenUI';
 import CanteenImage from '../../components/canteen/CanteenImage';
 import { pickImageBase64, canPickImage } from '../../utils/canteenImagePick';
+import { takePhoto } from '../../utils/itemPhoto';
 import { parseQty } from '../../utils/canteenRules';
 import { toCanteenError } from '../../offline/canteenClient';
 
@@ -40,15 +41,16 @@ export default function CanteenItemFormScreen({ navigation, route }) {
     const r = await save.run(async () => (id ? c.client.patch(`/items/${id}`, body) : c.client.post('/items', body)));
     if (r) { if (r.id) setId(r.id); setMsg(t('common.saved')); c.reload(); }
   };
-  const upload = async () => {
+  const upload = async (camera) => {
     setImgMsg(null);
-    const pick = await pickImageBase64();
+    // a camera photo is shrunk on the phone first; a chosen file is sent as it is (the server checks its plain white background)
+    const pick = camera ? await takePhoto({ camera: true }) : await pickImageBase64();
     if (pick.unsupported) return setImgMsg({ tone: 'amber', text: t('item.img_web_only') });
     if (pick.tooBig) return setImgMsg({ tone: 'red', text: t('item.img_big') });
     if (!pick.data_base64) return undefined;
     setImgBusy(true);
     try {
-      const r = await c.client.post(`/items/${id}/image`, { segment: 'DEFAULT', data_base64: pick.data_base64 });
+      const r = await c.client.post(`/items/${id}/image`, { segment: 'DEFAULT', data_base64: pick.data_base64, camera });
       setPic((p) => ({ url: (r && r.picture_url) || p.url, key: p.key + 1 }));           // shown at once, from the new fingerprinted address
       setImgMsg({ tone: 'green', text: `${t('item.img_ok')} ${r && r.width ? `${r.width}×${r.height}` : ''}` });
       c.reload();
@@ -88,7 +90,8 @@ export default function CanteenItemFormScreen({ navigation, route }) {
             <Hint style={{ marginLeft: 10, flex: 1 }}>{pic.url ? t('item.img_rule1') : `${t('item.img_none')} ${t('item.img_rule1')}`}</Hint>
           </View>
           {imgMsg ? <Banner tone={imgMsg.tone} text={imgMsg.text} /> : null}
-          <Btn label={imgBusy ? t('common.wait') : t('item.img_choose')} onPress={upload} disabled={imgBusy || !c.online || !canPickImage()} />
+          <Btn label={imgBusy ? t('common.wait') : `📷 ${t('item.img_take')}`} onPress={() => upload(true)} disabled={imgBusy || !c.online || !canPickImage()} />
+          <Btn label={t('item.img_choose')} kind="ghost" onPress={() => upload(false)} disabled={imgBusy || !c.online || !canPickImage()} />
           <Btn label={t('item.img_remove')} kind="ghost" onPress={remove} disabled={imgBusy || !c.online} />
           {!canPickImage() ? <Hint>{t('item.img_web_only')}</Hint> : null}
         </Card>

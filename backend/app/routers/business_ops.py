@@ -100,7 +100,8 @@ def get_ctx(db, rider, business_id=None, allow_off=False) -> Ctx:
     if bu.role == OWNER:
         return Ctx(bu, biz, stock=True)
     row = db.query(BusinessUserPermission).filter_by(business_user_id=bu.id).first()
-    return Ctx(bu, biz, stock=TP.sees_costs(TP.load(db, bu, biz.business_type_code)), stock_changed_at=row.changed_at if row else None)
+    gone = [t for t in (TP.held_until(row, p) for p in TP.STOCK_PERMISSIONS) if t]          # when stock work was taken away, if it ever was
+    return Ctx(bu, biz, stock=TP.sees_costs(TP.load(db, bu, biz.business_type_code)), stock_changed_at=max(gone) if gone else None)
 
 
 def _owner(db, rider, business_id=None) -> Ctx:
@@ -288,7 +289,7 @@ def _profile(db, c) -> dict:
             "business_type_name": bt.display_name if bt else None,
             "active": c.bu.status == REGISTERED and c.biz.status != INACTIVE,
             "can_see_purchases": c.can(PURCHASE), "can_see_expenses": c.can(EXPENSE),
-            "sale_mode": c.biz.sale_mode, "permissions": (perms := TP.load(db, c.bu, c.biz.business_type_code)), "can_see_costs": TP.sees_costs(perms, c.is_owner),
+            "sale_mode": c.biz.sale_mode, "offering": c.biz.offering, "permissions": (perms := TP.load(db, c.bu, c.biz.business_type_code)), "can_see_costs": TP.sees_costs(perms, c.is_owner),
             "correction_window_hours": npf.CORRECTION_WINDOW_HOURS, "server_time": _iso(_now())}
 
 
@@ -694,7 +695,7 @@ def record_dicts(db, business_id):
     for k, M in MODEL_OF.items():
         for r in db.query(M).filter(M.business_id == business_id).all():
             recs.append({"id": r.id, "kind": k, "user_id": r.user_id, "total": r.total, "payment_method": getattr(r, "payment_method", None),
-                         "status": r.status, "trading_at": r.trading_at, "details": getattr(r, "details", None)})
+                         "status": r.status, "trading_at": r.trading_at, "details": getattr(r, "details", None), "stock": npf.buys_stock(r)})
     sale_of = {l.id: l.sale_id for l in db.query(BusinessLipaLaterRecord).filter(BusinessLipaLaterRecord.business_id == business_id).all()}
     pays = [{"record_id": sale_of.get(p.lipa_later_id), "amount": p.amount_ksh, "received_by": p.business_user_id, "trading_at": p.paid_at or p.created_at}
             for p in db.query(BusinessLipaLaterPayment).filter(BusinessLipaLaterPayment.business_id == business_id).all()]

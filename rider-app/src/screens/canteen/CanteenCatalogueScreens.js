@@ -4,6 +4,7 @@ import React from 'react';
 import { Screen, BackLink, Title, Sub, Card } from '../business/BizUI';
 import { ListRow } from '../../components/canteen/CanteenUI';
 import SimpleCrud from '../../components/canteen/SimpleCrud';
+import { CATEGORIES } from '../../utils/categories';
 import { useCT } from '../../hooks/useCanteenText';
 
 export function CanteenItemsHubScreen({ navigation }) {
@@ -20,7 +21,7 @@ export function CanteenItemsHubScreen({ navigation }) {
 }
 
 export const CanteenUnitsScreen = (p) => <SimpleCrud {...p} titleKey="hub.units" path="/units" fields={[{ key: 'name', label: 'common.name', required: true }, { key: 'code', label: 'units.code' }]} subOf={(r) => r.code} />;
-export const CanteenCategoriesScreen = (p) => <SimpleCrud {...p} titleKey="hub.categories" path="/categories" fields={[{ key: 'name', label: 'common.name', required: true }]} />;
+export const CanteenCategoriesScreen = (p) => <SimpleCrud {...p} titleKey="hub.categories" path="/categories" suggestions={CATEGORIES.school_canteen.goods} fields={[{ key: 'name', label: 'common.name', required: true }]} />;
 export const CanteenSuppliersScreen = (p) => (
   <SimpleCrud {...p} titleKey="home.suppliers" path="/suppliers" backRoute="BusinessHome"
     fields={[{ key: 'name', label: 'common.name', required: true }, { key: 'phone', label: 'sup.phone', keyboard: 'phone-pad' }, { key: 'email', label: 'sup.email', keyboard: 'email-address' }]}

@@ -50,7 +50,7 @@ const log = (stock, meta, move) => {
 };
 const touch = (stock, id, meta) => { stock.items[id].updated_at = meta.at; if (stock.dirty && !stock.dirty.includes(id)) stock.dirty.push(id); };
 
-const FIELDS = ['name', 'category', 'kind', 'price', 'reorder', 'expiry', 'active'];
+const FIELDS = ['name', 'category', 'kind', 'price', 'reorder', 'expiry', 'active', 'photo'];
 function fieldsFrom(input, current) {
   const next = { ...current };
   if (input.name !== undefined) { next.name = clean(input.name, 60); if (next.name.length < 2) fail('NO_NAME', 'Enter the item name.'); }
@@ -61,12 +61,13 @@ function fieldsFrom(input, current) {
   if (next.reorder !== null && !(Number.isFinite(next.reorder) && next.reorder >= 0)) fail('BAD_QTY', 'Enter the reorder level as a number.');
   if (input.expiry !== undefined) next.expiry = dateOrNull(input.expiry);
   if (input.active !== undefined) next.active = !!input.active;
+  if (input.photo !== undefined) next.photo = input.photo || null;              // the picture's fingerprint; the picture itself is stored apart
   return next;
 }
 const sameName = (stock, name, exceptId) => Object.values(stock.items).some((i) => i.id !== exceptId && i.active && i.name.toLowerCase() === name.toLowerCase());
 
 export function addItem(stock, input, meta) {
-  const base = { id: meta.newId(), name: '', category: 'Other', kind: 'GOODS', price: 0, reorder: null, expiry: null, active: true, qty_m: 0, avg_cost: null };
+  const base = { id: meta.newId(), name: '', category: 'Other', kind: 'GOODS', price: 0, reorder: null, expiry: null, active: true, photo: null, qty_m: 0, avg_cost: null };
   const item = fieldsFrom({ name: '', price: '', ...input }, base);
   if (sameName(stock, item.name)) fail('DUPLICATE', `${item.name} is already on the list.`);
   stock.items[item.id] = item;
@@ -196,7 +197,7 @@ export function applyRecord(stock, ref, kind, lines, meta) {
     if (kind === 'PURCHASE') { receive(stock, item.id, { qty: l.qty, cost: l.price, expiry: l.expiry, type: 'PURCHASE', ref }, meta); return; }
     const q = Math.round(l.qty * 1000);
     item.qty_m -= q;
-    log(stock, meta, { type: 'SALE', item_id: item.id, qty_m: -q, ref });
+    log(stock, meta, { type: 'SALE', item_id: item.id, qty_m: -q, price: l.price, ref });
   });
 }
 
@@ -219,7 +220,7 @@ export function reverseRecord(stock, ref, meta) {
       }
     }
     item.qty_m -= m.qty_m;
-    log(stock, meta, { type: 'VOID', item_id: m.item_id, qty_m: -m.qty_m, ref, of_at: m.at, ...(m.type === 'PURCHASE' && m.cost !== null && m.cost !== undefined ? { cost: m.cost } : {}) });
+    log(stock, meta, { type: 'VOID', item_id: m.item_id, qty_m: -m.qty_m, ref, of_at: m.at, ...(m.type === 'PURCHASE' && m.cost !== null && m.cost !== undefined ? { cost: m.cost } : {}), ...(m.type === 'SALE' && m.price !== undefined ? { price: m.price } : {}) });
   });
   return done.length;
 }
