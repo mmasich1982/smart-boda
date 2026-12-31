@@ -1,4 +1,4 @@
-// admin-console/src/components/SaleModeSelect.jsx
+//admin-console/src/components/SaleModeSelect.jsx
 // SMART BIZNA RELEASE 5.5 build 2: the sale mode (chosen by the Administrator) and the six Team permissions, in the words used in the app.
 import React from 'react';
 

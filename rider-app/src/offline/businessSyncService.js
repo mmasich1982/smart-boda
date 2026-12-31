@@ -76,7 +76,8 @@ async function pullBusiness(client, entry) {
   const { profile } = await refreshBusinessProfile(id);
   if (!profile || !profile.active) return;
   const keepLocal = new Set((await readPendingMap(id)).keys());                           // changes still waiting on this phone win over the server copy
-  try { await s.syncStock(client.stockApi); } catch (e) { /* stock waits for the next cycle; records still come */ }        // RELEASE 5.5 build 2 step 3
+  try { await s.syncStock(client.stockApi); } catch (e) { /* stock waits for the next cycle; records still come */ }
+  try { await require('./canteenPicturesFor').default(businessId).send(); } catch (e) { /* canteen pictures wait for the next cycle */ }        // RELEASE 5.5 build 2 step 3
   const owner = s.isOwner(profile);
   const data = await s.getData();
   if (owner) {

@@ -8,6 +8,7 @@ import { View, Text, Image } from 'react-native';
 import { absoluteUrl } from '../../offline/canteenClient';
 import { placeholderIcon } from '../../utils/canteenRules';
 import { pictureSource } from './CanteenImage.pure';
+import { currentPictures, onPicturesChanged, pictureItemId } from '../../offline/canteenPictures';
 
 export { pictureSource };
 
@@ -15,18 +16,29 @@ export default function CanteenImage({ url, image, item, categories, client, siz
   const src = pictureSource({ url, image, item, size });
   const [headers, setHeaders] = useState(null);
   const [failed, setFailed] = useState(false);
+  // the copy kept on this phone comes first: a picture just taken, or one downloaded earlier (so it shows without internet)
+  const [kept, setKept] = useState(null);
+  const itemId = pictureItemId(item);
+  useEffect(() => {
+    let on = true;
+    const look = () => { const k = currentPictures(); if (k) k.dataFor(itemId, src.uri).then((v) => { if (on) setKept(v); }).catch(() => {}); else if (on) setKept(null); };
+    look();
+    const off = onPicturesChanged(look);
+    return () => { on = false; off(); };
+  }, [itemId, src.uri]);
   useEffect(() => { setFailed(false); }, [src.uri, refreshKey]);
   useEffect(() => {
     let on = true;
     if (client && src.uri && src.needsAuth) client.imageHeaders().then((h) => on && setHeaders(h)).catch(() => on && setHeaders({}));
     return () => { on = false; };
   }, [client, src.uri, src.needsAuth]);
-  const ready = !!src.uri && !failed && (!src.needsAuth || !client || headers);
-  const uri = ready ? absoluteUrl(src.uri) : null;
+  const fromNet = kept === null && !!src.uri && !failed && (!src.needsAuth || !client || headers);
+  const ready = !!kept || fromNet;
+  const uri = kept || (fromNet ? absoluteUrl(src.uri) : null);
   return (
     <View style={{ width: box, height: box, borderRadius: radius, backgroundColor: '#fff', borderWidth: 1, borderColor: '#eceaf4', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
       {ready
-        ? <Image source={{ uri, headers: src.needsAuth ? (headers || undefined) : undefined }} onError={() => setFailed(true)} style={{ width: box, height: box }} resizeMode="contain" accessibilityLabel={item && item.name} />
+        ? <Image source={{ uri, headers: !kept && src.needsAuth ? (headers || undefined) : undefined }} onError={() => setFailed(true)} style={{ width: box, height: box }} resizeMode="contain" accessibilityLabel={item && item.name} />
         : <Text style={{ fontSize: Math.round(box * 0.5) }} accessibilityLabel={item && item.name}>{placeholderIcon(item, categories)}</Text>}
     </View>
   );

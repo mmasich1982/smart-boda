@@ -36,7 +36,7 @@ export const stockTiles = (p) => {
   const on = hasItemList(p);
   return {
     receive: on && mayDo(p, 'receive_stock'), writeoff: on && mayDo(p, 'writeoff'), suppliers: on && !!(p.role === 'OWNER' || p.can_see_purchases),
-    reorder: on && (mayDo(p, 'receive_stock') || mayDo(p, 'items_prices')), shift: on && mayDo(p, 'sell'), reports: p.role === 'OWNER',                       // reports are for the Business Owner only, whatever the way of selling
+    reorder: on && (mayDo(p, 'receive_stock') || mayDo(p, 'items_prices')), shift: on && mayDo(p, 'sell'), reports: !!p && p.role === 'OWNER',                     // reports are for the Business Owner only, whatever the way of selling
   };
 };
 

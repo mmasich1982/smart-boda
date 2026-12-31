@@ -9,6 +9,8 @@ import NetInfo from '@react-native-community/netinfo';
 import { useBusinessProfile } from './useBusiness';
 import { makeStaffClient, toCanteenError } from '../offline/canteenClient';
 import { canteenStoreFor } from '../offline/canteenRepository';
+import canteenPicturesFor from '../offline/canteenPicturesFor';
+import { setCurrentPictures } from '../offline/canteenPictures';
 import { isOnlineNow } from '../offline/chamaConnectivity';
 
 const unknownOk = (s) => !(s && (s.isConnected === false || s.isInternetReachable === false));
@@ -54,6 +56,15 @@ export function useCanteen() {
   const store = useMemo(() => (businessId ? canteenStoreFor(businessId) : null), [businessId]);
   const [st, setSt] = useState({ boot: null, loading: true, error: null, fromCache: false, savedAt: null, outletId: null });
   const alive = useRef(true);
+
+  // pictures: send those waiting on this phone and keep a copy of everyone's, whenever the canteen is open with internet
+  const bootItems = st.boot && st.boot.items;
+  useEffect(() => {
+    if (!businessId) return;
+    const pictures = canteenPicturesFor(businessId);
+    setCurrentPictures(pictures);
+    if (online) pictures.send().then(() => pictures.keep((bootItems || []).map((i) => i.picture_url))).catch(() => {});
+  }, [businessId, online, bootItems]);
 
   const load = useCallback(async (force = false, wanted = undefined) => {
     if (!client || !store) return;
