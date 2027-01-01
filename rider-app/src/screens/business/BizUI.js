@@ -7,11 +7,20 @@ export const C = { asphalt: '#14161a', asphalt2: '#1d2026', cream: '#f6f4ef', in
   yellow: '#ffc93c', green: '#1e9e6f', greenBg: '#e6f5ef', red: '#e0453f', redBg: '#fdecea', amber: '#c98a12', amberBg: '#fdf3df', white: '#ffffff' };
 const TONE = { green: [C.green, C.greenBg], red: [C.red, C.redBg], amber: [C.amber, C.amberBg], soft: [C.soft, '#efede6'], orange: [C.orangeDark, '#fff1e3'] };
 
+/** A screen shown inside another (the Items & Stock menu): no scroll of its own and no way back of its own. */
+export const Embedded = React.createContext(false);
+
 export function Screen({ children, scroll = true, footer }) {
+  const inside = React.useContext(Embedded);
+  if (inside) return <View>{children}{footer}</View>;
   const body = scroll ? <ScrollView contentContainerStyle={s.pad} keyboardShouldPersistTaps="handled">{children}</ScrollView> : <View style={s.pad}>{children}</View>;
   return <View style={s.screen}>{body}{footer}</View>;
 }
-export const BackLink = ({ label = '← Home', onPress }) => <TouchableOpacity onPress={onPress} accessibilityRole="button"><Text style={s.back}>{label}</Text></TouchableOpacity>;
+export function BackLink({ label = '← Home', onPress, keep = false }) {
+  const inside = React.useContext(Embedded);
+  if (inside && !keep) return null;                              // `keep`: a step back within the panel itself
+  return <TouchableOpacity onPress={onPress} accessibilityRole="button"><Text style={s.back}>{label}</Text></TouchableOpacity>;
+}
 export const Title = ({ children }) => <Text style={s.title} accessibilityRole="header">{children}</Text>;
 export const Sub = ({ children }) => <Text style={s.sub}>{children}</Text>;
 export const Hint = ({ children, style }) => <Text style={[s.hint, style]}>{children}</Text>;

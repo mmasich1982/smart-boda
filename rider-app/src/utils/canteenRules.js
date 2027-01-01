@@ -9,7 +9,7 @@
 // bootstrap.perm is read defensively. The names follow the API contract (docs/CANTEEN_API.md section 1): can_sell is assumed true when absent;
 // can_manage_students, can_topup, can_receive_stock, can_writeoff, can_count, can_preorder. Reports are for the Owner only. The Owner always has every one of them.
 import { cents, money } from '../offline/businessReportUtils';
-import { hasItemList, mayDo } from './saleModes';
+import { hasItemList, mayOpenItems } from './saleModes';
 
 export const CANTEEN_TYPE_CODE = 'school_canteen';
 export const isCanteenBusiness = (profile) => !!profile && profile.business_type_code === CANTEEN_TYPE_CODE;
@@ -33,29 +33,26 @@ export function canteenTiles(profile, perm) {
   add('preorders', 'CanteenPreorders', '🕒', 'home.preorders');
   add('students', 'CanteenStudents', '🧒', 'home.students');
   if (can(profile, perm, 'can_topup')) add('topup', 'CanteenTopup', '💰', 'home.topup');
-  if (stock && can(profile, perm, 'can_receive_stock')) add('receive', 'CanteenReceiveStock', '📦', 'home.receive');
-  if (stock && can(profile, perm, 'can_writeoff')) add('writeoff', 'CanteenWriteoff', '🗑️', 'home.writeoff');
-  if (stock && can(profile, perm, 'can_count')) add('count', 'CanteenStockCount', '🔢', 'home.count');
+  if (mayOpenItems(profile)) add('items', 'BusinessItems', '📦', 'home.items_stock');          // stock count, write-off, suggested order, suppliers and reports are inside
+  if (owner || profile.can_see_purchases) add('purchases', 'BusinessPurchases', '🛒', 'home.purchases');          // how stock comes in
+  if (owner || profile.can_see_expenses) add('expenses', 'BusinessExpenses', '🧾', 'home.expenses');
   if (owner) {
-    add('suppliers', 'CanteenSuppliers', '🚚', 'home.suppliers');
     add('approvals', 'CanteenApprovals', '✅', 'home.approvals');
-    if (stock) add('po', 'CanteenSuggestedPO', '📝', 'home.po');
     add('perms', 'CanteenTeamPerms', '👥', 'home.perms');
+    if (!stock) { add('suppliers', 'CanteenSuppliers', '🚚', 'home.suppliers'); add('reports', 'Reports', '📊', 'home.reports'); }
   }
-  if (stock && mayDo(profile, 'items_prices')) add('items', 'CanteenItemsHub', '🏷️', 'home.items');
-  add('shift', 'CanteenShiftClose', '🔒', 'home.shift');
-  if (owner) add('reports', 'Reports', '📊', 'home.reports');
+  add('shift', 'CanteenShiftClose', '🔒', 'home.shift');          // always there, for everyone
   add('queries', 'CanteenQueries', '💬', 'home.queries');
   add('outlet', 'CanteenOutlet', '🏫', 'home.outlet');
   return t;
 }
 
 export const ITEMS_ROUTES = ['CanteenItemsHub', 'CanteenUnits', 'CanteenCategories', 'CanteenItems', 'CanteenItemForm', 'CanteenPriceList'];      // Owner, or "Items and prices"
-const STOCK_ROUTES = [...ITEMS_ROUTES, 'CanteenReceiveStock', 'CanteenWriteoff', 'CanteenStockCount', 'CanteenSuggestedPO'];
+const STOCK_ROUTES = [...ITEMS_ROUTES, 'CanteenSuggestedPO'];
 export const OWNER_ONLY_ROUTES = ['CanteenSuppliers', 'CanteenSuggestedPO', 'CanteenApprovals', 'CanteenTeamPerms', 'Reports'];
 const PERM_ROUTES = {
-  CanteenSale: 'can_sell', CanteenSaleMore: 'can_sell', CanteenSalesToday: 'can_sell', CanteenReceipt: 'can_sell', CanteenTopup: 'can_topup', CanteenReceiveStock: 'can_receive_stock', CanteenWriteoff: 'can_writeoff',
-  CanteenStockCount: 'can_count', CanteenPreorderNew: 'can_preorder',
+  CanteenSale: 'can_sell', CanteenSaleMore: 'can_sell', CanteenSalesToday: 'can_sell', CanteenReceipt: 'can_sell', CanteenTopup: 'can_topup',
+  CanteenPreorderNew: 'can_preorder',
 };
 
 /** Where a canteen route should really go: the same route when allowed, 'BusinessHome' when not. perm may be null (bootstrap not loaded yet): then only the Owner rules apply. */
@@ -64,7 +61,7 @@ export function guardCanteenRoute(routeName, profile, perm) {
   if (!isCanteenBusiness(profile)) return 'BusinessHome';
   if (OWNER_ONLY_ROUTES.includes(routeName) && !isOwner(profile)) return 'BusinessHome';
   if (STOCK_ROUTES.includes(routeName) && !hasItemList(profile)) return 'BusinessHome';
-  if (ITEMS_ROUTES.includes(routeName) && !mayDo(profile, 'items_prices')) return 'BusinessHome';
+  if (ITEMS_ROUTES.includes(routeName) && !isOwner(profile)) return 'BusinessHome';
   const need = PERM_ROUTES[routeName];
   if (need && perm && !can(profile, perm, need, need === 'can_sell')) return 'BusinessHome';
   return routeName;

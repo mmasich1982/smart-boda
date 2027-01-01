@@ -95,7 +95,7 @@ export default function ReportsScreen({ navigation }) {
   }
   return (
     <Screen>
-      <BackLink label="← Reports" onPress={() => setOpen(null)} />
+      <BackLink keep label="← Reports" onPress={() => setOpen(null)} />
       <Title>{def.title}</Title>
       {def.dated ? <Tabs tabs={PERIODS} value={period} onChange={setPeriod} /> : <Hint>As it stands now.</Hint>}
       {data && def.dated ? <Hint>{data.from} to {data.to}. This phone keeps records from {data.earliest}.</Hint> : null}

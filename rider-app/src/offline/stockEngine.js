@@ -50,7 +50,7 @@ const log = (stock, meta, move) => {
 };
 const touch = (stock, id, meta) => { stock.items[id].updated_at = meta.at; if (stock.dirty && !stock.dirty.includes(id)) stock.dirty.push(id); };
 
-const FIELDS = ['name', 'category', 'kind', 'price', 'reorder', 'expiry', 'active', 'photo'];
+const FIELDS = ['name', 'category', 'kind', 'price', 'reorder', 'expiry', 'active', 'photo', 'supplier_id'];
 function fieldsFrom(input, current) {
   const next = { ...current };
   if (input.name !== undefined) { next.name = clean(input.name, 60); if (next.name.length < 2) fail('NO_NAME', 'Enter the item name.'); }
@@ -61,6 +61,7 @@ function fieldsFrom(input, current) {
   if (next.reorder !== null && !(Number.isFinite(next.reorder) && next.reorder >= 0)) fail('BAD_QTY', 'Enter the reorder level as a number.');
   if (input.expiry !== undefined) next.expiry = dateOrNull(input.expiry);
   if (input.active !== undefined) next.active = !!input.active;
+  if (input.supplier_id !== undefined) next.supplier_id = input.supplier_id || null;      // optional
   if (input.photo !== undefined) next.photo = input.photo || null;              // the picture's fingerprint; the picture itself is stored apart
   return next;
 }
@@ -201,9 +202,19 @@ export function applyRecord(stock, ref, kind, lines, meta) {
   });
 }
 
+/** The money of one purchase from a chosen supplier (kept beside the stock so it reaches the Owner and the daily record). */
+export function supplierBuy(stock, supplierId, { ref, amount, method }, meta) {
+  log(stock, meta, { type: 'SUPPLIER_BUY', item_id: `sup:${supplierId}`, supplier_id: supplierId, amount: Math.round(Number(amount) * 100) / 100, method, ref });
+}
+/** What the lines of one purchase still add up to (a correction or a void adds lines that change it). */
+export const supplierBought = (stock, ref) => stock.moves.filter((m) => m.ref === ref && m.type === 'SUPPLIER_BUY').reduce((s, m) => s + cents(m.amount), 0) / 100;
+
 /** A voided sale or purchase: what it did to the stock ON THIS PHONE is undone. A purchase whose goods are already gone cannot be voided.
  *  An item COUNTED after the record is left alone: the count is what was on the shelf, so there is nothing to put back or take out. */
 export function reverseRecord(stock, ref, meta) {
+  const bought = stock.moves.filter((m) => m.ref === ref && m.type === 'SUPPLIER_BUY');
+  const left = supplierBought(stock, ref);
+  if (bought.length && left) log(stock, meta, { type: 'SUPPLIER_BUY', item_id: bought[0].item_id, supplier_id: bought[0].supplier_id, amount: -left, method: bought[0].method, ref, of_at: bought[0].at });
   const done = stock.moves.filter((m) => m.ref === ref && (m.type === 'SALE' || m.type === 'PURCHASE'));
   done.forEach((m) => {
     const item = stock.items[m.item_id];
@@ -222,7 +233,7 @@ export function reverseRecord(stock, ref, meta) {
     item.qty_m -= m.qty_m;
     log(stock, meta, { type: 'VOID', item_id: m.item_id, qty_m: -m.qty_m, ref, of_at: m.at, ...(m.type === 'PURCHASE' && m.cost !== null && m.cost !== undefined ? { cost: m.cost } : {}), ...(m.type === 'SALE' && m.price !== undefined ? { price: m.price } : {}) });
   });
-  return done.length;
+  return done.length + (bought.length && left ? 1 : 0);
 }
 
 /** Old history is dropped; the quantities are kept on the items themselves. Returns how many lines went. */

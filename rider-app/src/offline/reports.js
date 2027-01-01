@@ -27,6 +27,7 @@ function perItem(d, from = d.from, to = d.to) {
   Object.entries(d.days).forEach(([day, items]) => {
     if (day < from || day > to) return;
     Object.entries(items).forEach(([id, r]) => {
+      if (id.startsWith('sup:')) return;                                    // supplier money, not an item
       const t = out[id] || (out[id] = { sold: 0, in: 0, off: 0, damaged: 0, expired: 0, variance: 0, sold_amt: 0, sold_cost: 0, lost_cost: 0, last_sold: '' });
       ['sold', 'in', 'off', 'damaged', 'expired', 'variance', 'sold_amt', 'sold_cost', 'lost_cost'].forEach((k) => { t[k] += r[k] || 0; });
       if (r.sold > 0 && day > t.last_sold) t.last_sold = day;
@@ -245,6 +246,52 @@ function canteenAudit(d) {
   return table(cols(['when', 'When'], ['by', 'By'], ['action', 'Action'], ['what', 'On'], ['description', 'Detail']), rows);
 }
 
+// ------------------------------------------------------------------------------------------------ suppliers
+const supplierOf = (d, id) => (d.suppliers || []).find((x) => x.id === id) || null;
+function purchasesBySupplier(d) {
+  const sum = {};
+  Object.entries(d.days).forEach(([day, rows]) => {
+    if (!inPeriod(d, day)) return;
+    Object.entries(rows).forEach(([key, r]) => {
+      if (!key.startsWith('sup:')) return;
+      const t = sum[key.slice(4)] || (sum[key.slice(4)] = { count: 0, spend: 0, owed: 0, last: '' });
+      t.count += r.count || 0; t.spend += r.spend || 0; t.owed += r.owed || 0;
+      if (r.spend > 0 && day > t.last) t.last = day;
+    });
+  });
+  const all = Object.values(sum).reduce((s, t) => s + t.spend, 0);
+  const rows = Object.entries(sum).filter(([, t]) => t.count || t.spend).map(([id, t]) => ({ supplier: (supplierOf(d, id) || {}).name || 'Removed supplier', count: t.count, spend: money(t.spend),
+    share: all > 0 ? Math.round((t.spend / all) * 100) : 0, owed: money(t.owed), last: t.last })).sort(by('spend', -1));
+  return table(cols(['supplier', 'Supplier'], ['count', 'Purchases'], ['spend', 'Amount bought'], ['share', 'Share %'], ['owed', 'Of which Lipa Later'], ['last', 'Last purchase']), rows, sumOf(rows, 'spend', 'owed'),
+    'Only purchases where a supplier was chosen are counted.');
+}
+function supplierItems(d) {
+  const rows = d.items.filter((i) => i.active && i.supplier_id).map((i) => {
+    const has = i.avg_cost !== null && i.avg_cost !== undefined;
+    return { supplier: (supplierOf(d, i.supplier_id) || {}).name || 'Removed supplier', item: i.name, buy: has ? i.avg_cost : '', sell: i.price, margin: has ? money(cents(i.price) - cents(i.avg_cost)) : '',
+      percent: has && i.price > 0 ? Math.round(((i.price - i.avg_cost) / i.price) * 100) : '', qty: isService(i) ? '' : q(i.qty_m) };
+  }).sort((a, b) => a.supplier.localeCompare(b.supplier) || a.item.localeCompare(b.item));
+  return table(cols(['supplier', 'Supplier'], ITEM, ['buy', 'Buying price'], ['sell', 'Selling price'], ['margin', 'Profit each'], ['percent', 'Margin %'], ['qty', 'In stock']), rows);
+}
+function supplierReorder(d) {
+  const rows = lowList(d).map((i) => {
+    const sp = supplierOf(d, i.supplier_id) || {};
+    return { supplier: sp.name || 'No supplier chosen', phone: sp.phone || '', item: i.name, qty: q(i.qty_m), level: i.reorder, order: Math.max(0, Math.ceil(i.reorder * 2 - Math.max(i.qty_m, 0) / 1000)) };
+  }).sort((a, b) => a.supplier.localeCompare(b.supplier) || a.item.localeCompare(b.item));
+  return table(cols(['supplier', 'Supplier'], ['phone', 'Phone'], ITEM, ['qty', 'In stock'], ['level', 'Reorder level'], ['order', 'Suggested order']), rows);
+}
+function supplierBalances(d) {
+  const sum = {};
+  (d.supplierDebts || []).forEach((x) => {
+    const name = x.purchase.supplier_name || '?';
+    const t = sum[name] || (sum[name] = { supplier: name, phone: x.purchase.supplier_phone || '', purchases: 0, owed: 0, overdue: 0, due: '' });
+    t.purchases += 1; t.owed += cents(x.balance); if (x.days_overdue > 0) t.overdue += cents(x.balance);
+    if (!t.due || x.purchase.due_date < t.due) t.due = x.purchase.due_date;
+  });
+  const rows = Object.values(sum).map((t) => ({ ...t, owed: money(t.owed), overdue: money(t.overdue) })).sort(by('owed', -1));
+  return table(cols(['supplier', 'Supplier'], ['phone', 'Phone'], ['purchases', 'Unpaid purchases'], ['owed', 'Amount owed'], ['overdue', 'Overdue'], ['due', 'Earliest due']), rows, sumOf(rows, 'owed', 'overdue'));
+}
+
 // ------------------------------------------------------------------------------------------------ the list
 // needs: 'items' = the business keeps an item list (not Calculator only) · 'canteen' = school canteen only. dated: false = "as it stands now", no period.
 const r = (id, group, title, build, needs = null, dated = true) => ({ id, group, title, build, needs, dated });
@@ -264,6 +311,10 @@ export const REPORTS = [
   r('expenses', 'Money', 'Expenses by type', expenses),
   r('customer-debts', 'Money', 'Customer debts (Lipa Later)', customerDebts, null, false),
   r('supplier-debts', 'Money', 'Supplier debts (Lipa Later)', supplierDebts, null, false),
+  r('supplier-purchases', 'Suppliers', 'Purchases by supplier', purchasesBySupplier),
+  r('supplier-margins', 'Suppliers', 'Supplier items and margins', supplierItems, 'items', false),
+  r('supplier-reorder', 'Suppliers', 'Reorder by supplier', supplierReorder, 'items', false),
+  r('supplier-balances', 'Suppliers', 'Amounts owed to suppliers', supplierBalances, null, false),
   r('employees', 'People', 'Employee details', employees, null, false),
   r('stock-levels', 'Stock', 'Current stock levels and value', stockLevels, 'items', false),
   r('stock-movement', 'Stock', 'Stock movement', stockMove, 'items'),

@@ -11,6 +11,8 @@ import { makeStaffClient, toCanteenError } from '../offline/canteenClient';
 import { canteenStoreFor } from '../offline/canteenRepository';
 import canteenPicturesFor from '../offline/canteenPicturesFor';
 import { setCurrentPictures } from '../offline/canteenPictures';
+import canteenNewItemsFor from '../offline/canteenNewItemsFor';
+import { withNewItems, onNewItemsChanged } from '../offline/canteenNewItems';
 import { isOnlineNow } from '../offline/chamaConnectivity';
 
 const unknownOk = (s) => !(s && (s.isConnected === false || s.isInternetReachable === false));
@@ -57,13 +59,31 @@ export function useCanteen() {
   const [st, setSt] = useState({ boot: null, loading: true, error: null, fromCache: false, savedAt: null, outletId: null });
   const alive = useRef(true);
 
-  // pictures: send those waiting on this phone and keep a copy of everyone's, whenever the canteen is open with internet
+  // items made on this phone and not yet in the server's list
+  const [newItems, setNewItems] = useState([]);
+  useEffect(() => {
+    if (!businessId) return undefined;
+    let on = true;
+    const read = () => canteenNewItemsFor(businessId).list().then((v) => { if (on) setNewItems((old) => (JSON.stringify(old) === JSON.stringify(v) ? old : v)); }).catch(() => {});
+    read();
+    const off = onNewItemsChanged(read);
+    return () => { on = false; off(); };
+  }, [businessId]);
+
+  // new items, then pictures: send those waiting on this phone and keep a copy of everyone's, whenever the canteen is open with internet
   const bootItems = st.boot && st.boot.items;
   useEffect(() => {
     if (!businessId) return;
     const pictures = canteenPicturesFor(businessId);
     setCurrentPictures(pictures);
-    if (online) pictures.send().then(() => pictures.keep((bootItems || []).map((i) => i.picture_url))).catch(() => {});
+    if (!online) return;
+    const items = canteenNewItemsFor(businessId);
+    if (bootItems && !st.fromCache) items.forget(bootItems.map((i) => i.id)).catch(() => {});
+    items.send().catch(() => 0).then(async (sent) => {
+      if (sent) { memo.key = null; listeners.forEach((fn) => fn()); }        // fetch the list again, with the new items as the server has them
+      await pictures.send();
+      await pictures.keep((bootItems || []).map((i) => i.picture_url));
+    }).catch(() => {});
   }, [businessId, online, bootItems]);
 
   const load = useCallback(async (force = false, wanted = undefined) => {
@@ -94,10 +114,10 @@ export function useCanteen() {
     listeners.forEach((fn) => fn());
   }, [store, businessId]);
 
-  const boot = st.boot;
-  const outlets = (boot && boot.outlets) || [];
+  const outlets = (st.boot && st.boot.outlets) || [];
   const outlet = outlets.find((o) => o.id === st.outletId) || null;
-  return { profile, loaded, businessId, client, store, online, ...st, boot, perm: (boot && boot.perm) || null, outlets, outlet, setOutlet, reload: () => load(true) };
+  const boot = useMemo(() => withNewItems(st.boot, newItems, outlet), [st.boot, newItems, outlet]);
+  return { profile, loaded, businessId, client, store, online, ...st, boot, perm: (boot && boot.perm) || null, unsentItems: newItems.filter((e) => e.state !== 'sent').length, outlets, outlet, setOutlet, reload: () => load(true) };
 }
 
 export default { useCanteen, useOnline, useLoad };

@@ -9,6 +9,7 @@ import { useBusinessProfile, useBusinessSession } from '../hooks/useBusiness';
 import { guardBusinessRoute } from '../utils/userTypeRouting';
 import SuggestedOrderScreen from '../screens/business/stock/SuggestedOrderScreen';
 import ShiftCloseScreen from '../screens/business/stock/ShiftCloseScreen';
+import SuppliersPanel from '../screens/business/stock/SuppliersPanel';
 import ReportsScreen from '../screens/business/ReportsScreen';
 import ItemsScreen from '../screens/business/stock/ItemsScreen';
 import ItemFormScreen from '../screens/business/stock/ItemFormScreen';
@@ -57,7 +58,7 @@ export const BUSINESS_ROUTES = {
   BusinessTransactions: BusinessTransactionsScreen,
   StatementSetup: StatementSetupScreen, StatementPreview: StatementPreviewScreen, StatementList: StatementListScreen, Notifications: NotificationsScreen,
   BusinessTeam: TeamScreen,
-  SuggestedOrder: SuggestedOrderScreen, ShiftClose: ShiftCloseScreen, Reports: ReportsScreen,
+  SuggestedOrder: SuggestedOrderScreen, ShiftClose: ShiftCloseScreen, Reports: ReportsScreen, Suppliers: SuppliersPanel,
   BusinessItems: ItemsScreen, ItemForm: ItemFormScreen, StarterItems: StarterItemsScreen,       // RELEASE 5.5 build 2
   BusinessSwitcher: BusinessSwitcherScreen, AllBusinesses: AllBusinessesScreen,          // MULTIPLE BUSINESSES (Owner only, guarded)
 };

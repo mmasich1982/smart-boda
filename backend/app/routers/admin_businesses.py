@@ -144,13 +144,20 @@ def working_permissions(u: BusinessUser, b: Business):
             b.sales_can_see_expenses if u.can_see_expenses is None else u.can_see_expenses)
 
 
+def _apply_roles(u: BusinessUser, changes: dict):
+    """The two roles that can be switched (Sell is always on). Work saved on the phone before a role was taken away is still accepted."""
+    for role, column in (("purchases", "can_see_purchases"), ("expenses", "can_see_expenses")):
+        if role in changes:
+            setattr(u, column, changes[role])
+            u.perm_changed_at = datetime.now(timezone.utc)
+
+
 def _who(admin) -> str:
     return (getattr(admin, "name", None) or "Administrator")[:80]
 
 
 def _user_row(u: BusinessUser, b: Business, perms: dict) -> dict:
     purchases, expenses = working_permissions(u, b)
-    purchases = purchases and TP.sees_costs(perms, u.role == OWNER)        # the Purchases tile also needs a stock permission
     return {"id": str(u.id), "full_name": u.full_name, "mobile_number": u.mobile_number, "role": u.role, "status": u.status,
             "can_see_purchases": u.can_see_purchases, "can_see_expenses": u.can_see_expenses,           # NULL = Same as business
             "purchases_allowed": purchases, "expenses_allowed": expenses,                                # the working answer
@@ -366,9 +373,8 @@ def create_business(body: BusinessIn, db: Session = Depends(get_db), admin: Admi
                               can_see_purchases=None if owner else u.can_see_purchases,      # the Owner always sees both tiles
                               can_see_expenses=None if owner else u.can_see_expenses)
         db.add(person)
-        if not owner and u.permissions and u.permissions.changes():
-            db.flush()
-            TP.save(db, b, person, u.permissions.changes(), _who(admin))
+        if not owner and u.permissions:
+            _apply_roles(person, u.permissions.changes())
     try:
         db.commit()
     except IntegrityError:                                            # two saves at once: the unique index wins
@@ -506,9 +512,8 @@ def add_user(business_id: RowId, body: BusinessUserIn, db: Session = Depends(get
                           role=SALES_PERSON, status=AWAITING, can_see_purchases=body.can_see_purchases, can_see_expenses=body.can_see_expenses)
     db.add(person)
     try:
-        if body.permissions and body.permissions.changes():
-            db.flush()
-            TP.save(db, b, person, body.permissions.changes(), _who(admin))
+        if body.permissions:
+            _apply_roles(person, body.permissions.changes())
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -531,7 +536,7 @@ def update_user(business_id: RowId, user_id: RowId, body: UserPatch, db: Session
     if "permissions" in sent and body.permissions is not None and body.permissions.changes():
         if u.role == OWNER:
             raise HTTPException(422, "The Business Owner can always do everything, so there is nothing to choose.")
-        TP.save(db, b, u, body.permissions.changes(), _who(admin))
+        _apply_roles(u, body.permissions.changes())
     if "full_name" in sent and body.full_name is not None:
         u.full_name = body.full_name
     if "mobile_number" in sent and body.mobile_number is not None and phone_key(body.mobile_number) != u.phone_key:

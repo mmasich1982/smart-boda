@@ -130,6 +130,15 @@ class BusinessStockItem(Base):
     updated_by = Column(String(80))
 
 
+class BusinessSupplier(Base):
+    """A supplier the Owner added (every business type except the school canteen, which keeps its suppliers in canteen_supplier)."""
+    __tablename__ = "business_supplier"
+    business_id = Column(UUID(as_uuid=True), ForeignKey("business.id", ondelete="CASCADE"), primary_key=True)
+    supplier_id = Column(String(64), primary_key=True)
+    data = Column(JSON, nullable=False)
+    saved_at = Column(DateTime(timezone=True), nullable=False)
+
+
 class BusinessStockQuantity(Base):
     """One copy per business of the current quantities, written by the Owner's phone. `version` stops one phone overwriting another's newer copy."""
     __tablename__ = "business_stock_quantity"

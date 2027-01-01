@@ -1,7 +1,7 @@
 // rider-app/src/screens/canteen/CanteenHomeScreen.js
 // SMART BIZNA RELEASE 5.0 (School Canteen / Tuck Shop) HOME. BusinessHomeScreen shows this for a business whose type is 'school_canteen'.
-// Tiles follow bootstrap.perm (saved on the phone, so right offline): Sell, Pre-Orders, Students, Wallet Top-up, Receive Stock, Write-off, Suppliers (Owner), Items (Owner),
-// Suggested Purchase Order (Owner), Shift Close, Reports, Queries, Outlet switcher. Items is never shown to a Sales/Service Person.
+// Tiles (saved on the phone, so right offline): Sell, Pre-Orders, Students, Wallet Top-up, Items & Stock (Owner), Business Purchases and Expenses (by role),
+// Shift Close (everyone), Queries, Outlet switcher. Items & Stock is never shown to a Sales/Service Person.
 import React from 'react';
 import { View, Text, TouchableOpacity } from 'react-native';
 import { Screen, Hint, Sub, Btn, Banner, C, s } from '../business/BizUI';
@@ -63,8 +63,8 @@ export default function CanteenHomeScreen({ navigation }) {
       <OfflineNote online={c.online} t={t} />
       {c.fromCache && c.online ? <Banner tone="amber" text={t('home.cached')} /> : null}
       {waiting.data ? <Banner tone="amber" text={`${waiting.data} ${t('sale.waiting')}`} onPress={() => go('CanteenReceipt', { list: true })} /> : null}
-      {owner && waitingCounts ? <Banner tone="amber" text={`${waitingCounts} stock count${waitingCounts === 1 ? '' : 's'} to approve`} onPress={() => go('CanteenStockCount')} /> : null}
-      {owner && short ? <Banner tone="red" text={`${short} item${short === 1 ? ' was' : 's were'} sold beyond the stock. Count to correct.`} onPress={() => go('CanteenStockCount')} /> : null}
+      {owner && waitingCounts ? <Banner tone="amber" text={`${waitingCounts} stock count${waitingCounts === 1 ? '' : 's'} to approve`} onPress={() => go('BusinessItems', { menu: 'count' })} /> : null}
+      {owner && short ? <Banner tone="red" text={`${short} item${short === 1 ? ' was' : 's were'} sold beyond the stock. Count to correct.`} onPress={() => go('BusinessItems', { menu: 'count' })} /> : null}
       {notes && notes.low.length ? <Banner tone="amber" text={`Running low: ${names(notes.low)}`} /> : null}
       {notes && notes.expired.length ? <Banner tone="red" text={`Expired: ${names(notes.expired)}`} /> : null}
       {notes && notes.expiring.length ? <Banner tone="amber" text={`Expiring within 14 days: ${names(notes.expiring)}`} /> : null}

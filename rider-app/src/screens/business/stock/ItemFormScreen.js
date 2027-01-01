@@ -1,13 +1,14 @@
 // rider-app/src/screens/business/stock/ItemFormScreen.js
-// SMART BIZNA RELEASE 5.5 build 2: add an item, or open one: change its details and price, receive stock, write off, count, see what happened. Each part shows only
-// to a person who has that permission; the store checks again.
+// SMART BIZNA RELEASE 5.5 build 2 step 4d: add an item, or open one to READ what was captured about it. Only a person who may change items sees the Edit button.
+// Stock comes in through Business Purchases; write-off and stock count have their own cards under Items & Stock.
 import React, { useEffect, useState } from 'react';
 import { Alert, Text, Image } from 'react-native';
 import { takePhoto, canTakePhoto } from '../../../utils/itemPhoto';
 import useItemPhotos from '../../../hooks/useItemPhotos';
-import { Screen, BackLink, Title, Card, Row, Field, Tabs, Btn, Hint, Section, Banner, s } from '../BizUI';
+import { Screen, BackLink, Title, Card, Row, Field, Tabs, Btn, Hint, Banner, s } from '../BizUI';
+import SupplierPicker from './SupplierPicker';
 import store, { BusinessRuleError } from '../../../offline/businessRepository';
-import { ITEM_KINDS, WRITEOFF_REASONS, qtyText, stockLabel } from '../../../offline/stockEngine';
+import { ITEM_KINDS, stockLabel } from '../../../offline/stockEngine';
 import { eatDateString } from '../../../offline/businessReportUtils';
 import { useBizData, useBusinessProfile } from '../../../hooks/useBusiness';
 import { mayDo, seesCosts } from '../../../utils/saleModes';
@@ -15,20 +16,19 @@ import { kes } from '../../../utils/businessFormat';
 
 import CategorySelect from './CategorySelect';
 import { categoriesFor, kindsFor, offeringOf } from '../../../utils/categories';
-const EMPTY = { name: '', category: '', kind: 'GOODS', price: '', reorder: '', expiry: '', qty: '', cost: '', photo: null };
-const MOVE = { COUNT_REQUEST: 'Count sent for approval', COUNT_REJECTED: 'Count refused', ITEM_ADDED: 'Added', ITEM_CHANGED: 'Changed', OPENING: 'Opening count', RECEIVE: 'Received', PURCHASE: 'Bought', SALE: 'Sold', WRITEOFF: 'Written off', COUNT: 'Counted', VOID: 'Voided' };
+const EMPTY = { name: '', category: '', kind: 'GOODS', price: '', reorder: '', expiry: '', photo: null, supplier_id: null };
 const say = (e) => Alert.alert('Items & Stock', e instanceof BusinessRuleError ? e.message : 'We could not save this. Please try again.');
 
-export default function ItemFormScreen({ navigation, route }) {
+export default function ItemFormScreen({ navigation, route, onDone }) {
   const itemId = route && route.params ? route.params.itemId : undefined;
   const { profile } = useBusinessProfile();
   const { data: items, reload } = useBizData(() => store.listItems({ includeRemoved: true }), [itemId, profile && profile.business_id], { pollMs: 0 });
-  const { data: moves, reload: reloadMoves } = useBizData(() => (itemId ? store.itemHistory(itemId) : Promise.resolve([])), [itemId], { pollMs: 0 });
+  const { data: suppliers } = useBizData(() => store.listSuppliers({ includeRemoved: true }), [profile && profile.business_id], { pollMs: 0 });
   const item = itemId ? (items || []).find((i) => i.id === itemId) : null;
   const [f, setF] = useState(EMPTY), [busy, setBusy] = useState(false);
-  const [rec, setRec] = useState({ qty: '', cost: '', expiry: '' }), [off, setOff] = useState({ qty: '', reason: 'DAMAGED' }), [counted, setCounted] = useState('');
+  const [editing, setEditing] = useState(false);                        // an item already added is read-only until Edit is pressed
   useEffect(() => {
-    if (item) setF({ ...EMPTY, name: item.name, category: item.category, kind: item.kind, price: String(item.price), reorder: item.reorder === null ? '' : String(item.reorder), expiry: item.expiry || '', photo: item.photo || null });
+    if (item) setF({ ...EMPTY, name: item.name, category: item.category, kind: item.kind, price: String(item.price), reorder: item.reorder === null ? '' : String(item.reorder), expiry: item.expiry || '', photo: item.photo || null, supplier_id: item.supplier_id || null });
     else setF({ ...EMPTY, kind: offeringOf(profile) === 'SERVICES' ? 'SERVICE' : 'GOODS' });
   }, [item && item.id, offeringOf(profile)]);   // eslint-disable-line react-hooks/exhaustive-deps
   const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
@@ -40,10 +40,10 @@ export default function ItemFormScreen({ navigation, route }) {
   const run = async (fn, done) => {
     if (busy) return;
     setBusy(true);
-    try { await fn(); if (done) done(); await reload(); await reloadMoves(); } catch (e) { say(e); } finally { setBusy(false); }
+    try { await fn(); if (done) done(); await reload(); } catch (e) { say(e); } finally { setBusy(false); }
   };
-  const details = () => ({ name: f.name, category: f.category, kind: f.kind, price: f.price, reorder: goods ? f.reorder : '', expiry: goods ? f.expiry : '', photo: f.photo });
-  const save = () => run(() => (item ? store.updateItem(item.id, details()) : store.addItem(details(), goods ? { qty: f.qty, cost: f.cost } : null)), () => navigation.navigate('BusinessItems'));
+  const details = () => ({ name: f.name, category: f.category, kind: f.kind, price: f.price, reorder: goods ? f.reorder : '', expiry: goods ? f.expiry : '', photo: f.photo, supplier_id: f.supplier_id });
+  const save = () => run(() => (item ? store.updateItem(item.id, details()) : store.addItem(details())), () => (item ? setEditing(false) : onDone ? onDone() : navigation.navigate('BusinessItems')));
 
   // the picture goes straight onto the item; for an item being added it is attached when the item is saved
   const addPhoto = async (camera) => {
@@ -61,16 +61,24 @@ export default function ItemFormScreen({ navigation, route }) {
     <Screen>
       <BackLink label="← Items" onPress={() => navigation.navigate('BusinessItems')} />
       <Title>{item ? item.name : 'Add item'}</Title>
-      {item ? (
+      {item && !item.active ? <Banner tone="amber" text="This item has been removed from the list." /> : null}
+      {item && !editing ? (
         <Card>
+          {photos[shownPhoto] ? <Image testID="item-photo" source={{ uri: photos[shownPhoto] }} style={{ width: 160, height: 160, borderRadius: 12, alignSelf: 'center', marginBottom: 10 }} /> : null}
           <Row k="Stock" v={stockLabel(item, eatDateString(Date.now())).text} bold />
+          <Row k="Item name" v={item.name} />
+          <Row k="Category" v={item.category} />
+          <Row k="Kind" v={(ITEM_KINDS.find((k) => k.key === item.kind) || {}).label || item.kind} />
           <Row k="Selling price" v={kes(item.price)} />
-          {seesCosts(profile) && item.avg_cost !== null && item.avg_cost !== undefined ? <Row k="Average buying price" v={kes(item.avg_cost)} /> : null}
-          {!item.active ? <Banner tone="amber" text="This item has been removed from the list." /> : null}
+          {seesCosts(profile) ? <Row k="Average buying price" v={item.avg_cost === null || item.avg_cost === undefined ? 'Not bought yet' : kes(item.avg_cost)} /> : null}
+          {item.kind !== 'SERVICE' ? <Row k="Reorder level" v={item.reorder === null || item.reorder === undefined ? 'Not set' : String(item.reorder)} /> : null}
+          {item.kind !== 'SERVICE' ? <Row k="Expiry date" v={item.expiry || 'Not set'} /> : null}
+          <Row k="Supplier" v={((suppliers || []).find((x) => x.id === item.supplier_id) || {}).name || 'Not chosen'} />
+          {canEdit ? <Btn label="Edit" onPress={() => setEditing(true)} style={{ marginTop: 10 }} /> : null}
         </Card>
       ) : null}
 
-      {canEdit ? (
+      {canEdit && (!item || editing) ? (
         <Card>
           {photos[shownPhoto] ? <Image testID="item-photo" source={{ uri: photos[shownPhoto] }} style={{ width: 140, height: 140, borderRadius: 10, alignSelf: 'center', marginBottom: 8 }} /> : null}
           {canTakePhoto() ? (
@@ -86,54 +94,12 @@ export default function ItemFormScreen({ navigation, route }) {
           <Field label="Selling price" value={f.price} onChangeText={set('price')} keyboardType="decimal-pad" />
           {goods ? <Field label="Reorder level (optional)" value={f.reorder} onChangeText={set('reorder')} keyboardType="decimal-pad" hint="The item shows Running down at this quantity." /> : null}
           {goods ? <Field label="Expiry date (optional)" value={f.expiry} onChangeText={set('expiry')} placeholder="YYYY-MM-DD" /> : null}
-          {!item && goods && mayDo(profile, 'receive_stock') ? (
-            <>
-              <Field label="How many you have now" value={f.qty} onChangeText={set('qty')} keyboardType="decimal-pad" />
-              <Field label="Buying price of one (optional)" value={f.cost} onChangeText={set('cost')} keyboardType="decimal-pad" />
-            </>
-          ) : null}
+          <SupplierPicker profile={profile} value={f.supplier_id} onChange={set('supplier_id')} />
+          {!item && goods ? <Hint>Stock comes in when you record a Business Purchase.</Hint> : null}
           <Btn label={item ? 'Save changes' : 'Save item'} onPress={save} disabled={busy} />
           {item ? <Btn label={item.active ? 'Remove from the list' : 'Put back on the list'} kind="ghost" onPress={() => run(() => store.updateItem(item.id, { active: !item.active }))} disabled={busy} /> : null}
+          {item ? <Btn label="Cancel" kind="ghost" small onPress={() => setEditing(false)} /> : null}
         </Card>
-      ) : null}
-
-      {item && item.active && item.kind !== 'SERVICE' && mayDo(profile, 'receive_stock') ? (
-        <Card>
-          <Text style={s.label}>Receive stock</Text>
-          <Field label="Quantity received" value={rec.qty} onChangeText={(v) => setRec((x) => ({ ...x, qty: v }))} keyboardType="decimal-pad" />
-          <Field label="Buying price of one received (optional)" value={rec.cost} onChangeText={(v) => setRec((x) => ({ ...x, cost: v }))} keyboardType="decimal-pad" />
-          <Field label="Expiry date of these (optional)" value={rec.expiry} onChangeText={(v) => setRec((x) => ({ ...x, expiry: v }))} placeholder="YYYY-MM-DD" />
-          <Hint>This records no payment. To record money paid, use Business Purchases.</Hint>
-          <Btn label="Receive" disabled={busy || !rec.qty} onPress={() => run(() => store.receiveStock(item.id, rec), () => setRec({ qty: '', cost: '', expiry: '' }))} />
-        </Card>
-      ) : null}
-      {item && item.active && item.kind !== 'SERVICE' && mayDo(profile, 'writeoff') ? (
-        <Card>
-          <Text style={s.label}>Write off</Text>
-          <Field label="Quantity to write off" value={off.qty} onChangeText={(v) => setOff((x) => ({ ...x, qty: v }))} keyboardType="decimal-pad" />
-          <Tabs tabs={WRITEOFF_REASONS} value={off.reason} onChange={(reason) => setOff((x) => ({ ...x, reason }))} />
-          <Btn label="Write off" kind="danger" disabled={busy || !off.qty} onPress={() => run(() => store.writeOffStock(item.id, off), () => setOff({ qty: '', reason: 'DAMAGED' }))} />
-        </Card>
-      ) : null}
-      {item && item.active && item.kind !== 'SERVICE' && mayDo(profile, 'count_stock') ? (
-        <Card>
-          <Text style={s.label}>Stock count</Text>
-          <Field label="Quantity counted on the shelf" value={counted} onChangeText={setCounted} keyboardType="decimal-pad" />
-          {profile.role !== 'OWNER' ? <Hint>The stock changes when the Business Owner approves your count.</Hint> : null}
-          <Btn label="Save count" disabled={busy || counted === ''} onPress={() => run(() => store.countStock(item.id, { qty: counted }), () => setCounted(''))} />
-        </Card>
-      ) : null}
-
-      {moves && moves.length ? (
-        <>
-          <Section>What happened</Section>
-          <Card>
-            {moves.slice(0, 20).map((m) => (
-              <Row key={m.id} k={`${eatDateString(Date.parse(m.at))} · ${MOVE[m.type] || m.type}${m.by ? ` · ${m.by.name}` : ''}`}
-                v={m.qty_m ? `${m.qty_m > 0 ? '+' : ''}${qtyText(m.qty_m)}` : ''} />
-            ))}
-          </Card>
-        </>
       ) : null}
     </Screen>
   );

@@ -18,6 +18,7 @@ import SaleModeSelect, { OfferingSelect } from '../components/SaleModeSelect';
 import GpsLocationField, { EMPTY_GPS, hasGps } from '../components/GpsLocationField';
 import { formatCoords, mapsUrl } from '../utils/gps';
 import BusinessPerformance from '../components/BusinessPerformance';
+import ItemsAndSuppliers from '../components/ItemsAndSuppliers';
 
 const BIZ_STATUS = { pending_setup: '🟡 Pending setup', activated: '🟢 Activated', inactive: '⚫ Switched off' };
 const USER_STATUS = { awaiting_registration: '🟡 Awaiting registration', registered: '🟢 Registered', inactive: '⚫ Switched off' };
@@ -34,7 +35,7 @@ export default function BusinessesList() {
   const [rename, setRename] = useState(null);      // { id, name }
   const [place, setPlace] = useState(null);        // { bid, business_type_code, gps }: the Administrator edits type and GPS position
   const [edit, setEdit] = useState(null);          // { bid, uid, full_name, mobile_number }
-  const [tab, setTab] = useState({});             // per business: 'people' (default) | 'performance'
+  const [tab, setTab] = useState({});             // per business: 'people' (default) | 'performance' | 'items'
   const [add, setAdd] = useState(null);            // { bid, full_name, mobile_number, can_see_purchases, can_see_expenses }
   const res = useApiResource(() => listBusinesses({ q: q || undefined, status: status || undefined, page, page_size: pageSize }), [q, status, page, pageSize]);
   const d = res.data || {};
@@ -90,11 +91,11 @@ export default function BusinessesList() {
             </div>
 
             <div role="tablist" style={{ display: 'flex', gap: 6, marginTop: 10 }}>
-              {[['people', 'People and actions'], ['performance', 'Business Performance']].map(([k, label]) => (
+              {[['people', 'People and actions'], ['performance', 'Business Performance'], ['items', 'Items and Suppliers']].map(([k, label]) => (
                 <button key={k} role="tab" aria-selected={(tab[b.id] || 'people') === k} className={(tab[b.id] || 'people') === k ? 'primary' : 'secondary'} onClick={() => setTab({ ...tab, [b.id]: k })}>{label}</button>
               ))}
             </div>
-            {tab[b.id] === 'performance' ? <BusinessPerformance businessId={b.id} /> : (<>
+            {tab[b.id] === 'items' ? <ItemsAndSuppliers business={b} /> : tab[b.id] === 'performance' ? <BusinessPerformance businessId={b.id} /> : (<>
             {place && place.bid === b.id && (
               <div className="card" style={{ marginTop: 10 }}>
                 <h4 style={{ marginTop: 0 }}>Business type and location of {b.business_name}</h4>
@@ -109,7 +110,7 @@ export default function BusinessesList() {
 
             <div style={{ overflowX: 'auto', marginTop: 10 }}>
               <table>
-                <thead><tr><th>Name</th><th>Mobile number</th><th>Role</th><th>Status</th><th>Purchases tile</th><th>Expenses tile</th><th>Actions</th></tr></thead>
+                <thead><tr><th>Name</th><th>Mobile number</th><th>Role</th><th>Status</th><th>Business Purchases</th><th>Business Expenses</th><th>Actions</th></tr></thead>
                 <tbody>
                   {b.users.map((u) => {
                     const editing = edit && edit.uid === u.id;

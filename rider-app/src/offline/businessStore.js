@@ -53,6 +53,9 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 const buysStock = (r) => r.kind === 'PURCHASE' && (r.items || []).some((i) => i && i.item_id);        // bought on the Stock / Items tab
 const PHOTO_KEY = 'biz_photo_v1';
 
+/** An id the server can keep as it is (suppliers). */
+const uuid4 = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => { const r = (Math.random() * 16) | 0; return (c === 'x' ? r : (r & 3) | 8).toString(16); });
+
 /**
  * @param {{kv:{get:Function,set:Function}, enqueue:(item:object)=>Promise<any>, now?:()=>number,
  *          identity:()=>Promise<{rider_id:string}>, businessId:string, pendingClientIds?:()=>Promise<Set<string>>}} deps   businessId is REQUIRED: there is no default business.
@@ -184,6 +187,63 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
     }
     return st.items[item.id];
   });
+  // ---------------------------------------------------------------- suppliers (the Owner adds and changes them; anyone who buys may pick one)
+  async function listSuppliers({ includeRemoved = false } = {}) {
+    const p = await getProfile();
+    if (!p || p.active === false || !(isOwner(p) || p.can_see_purchases)) return [];
+    return Object.values((await getStock()).suppliers).filter((x) => includeRemoved || x.active !== false).sort((a, b) => a.name.localeCompare(b.name));
+  }
+  const saveSupplier = (input, id) => oneAtATime(async () => {
+    const p = await getProfile();
+    if (!isOwner(p)) rule('OWNER_ONLY', 'Only the Business Owner adds or changes suppliers.');
+    const st = await getStock();
+    const old = id ? st.suppliers[id] : null;
+    const name = String(input.name !== undefined ? input.name : (old && old.name) || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+    if (name.length < 2) rule('NO_SUPPLIER', "Enter the supplier's name.");
+    const rawPhone = String(input.phone !== undefined ? input.phone || '' : (old && old.phone) || '').trim();
+    const phone = rawPhone ? cleanMobile(rawPhone) : '';
+    if (phone && !KENYA_MSISDN.test(phone)) rule('BAD_PHONE', 'Enter a valid Kenyan mobile number.');
+    const email = String(input.email !== undefined ? input.email || '' : (old && old.email) || '').trim().slice(0, 120);
+    if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) rule('BAD_EMAIL', 'Enter a valid email address.');
+    if (Object.values(st.suppliers).some((x) => x.id !== id && x.active !== false && x.name.toLowerCase() === name.toLowerCase())) rule('DUPLICATE', `${name} is already on the list.`);
+    const next = { id: id || uuid4(), name, phone: phone || null, email: email || null, active: input.active !== undefined ? !!input.active : (old ? old.active !== false : true), updated_at: new Date(now()).toISOString() };
+    st.suppliers[next.id] = next;
+    if (!st.supplierDirty.includes(next.id)) st.supplierDirty.push(next.id);
+    await saveStock(st);
+    return next;
+  });
+
+  // ---------------------------------------------------------------- a canteen item made on this phone (its catalogue entry is sent separately)
+  const putCanteenItem = (def, prices, opening) => stockChange('items_prices', (st, meta) => {
+    let last = null;
+    (prices || []).forEach(({ outlet_id: outlet, selling_price: price }) => {
+      const id = `${outlet}|${def.id}`;
+      const old = st.items[id];
+      st.items[id] = { qty_m: 0, avg_cost: null, counted_at: null, photo: null, ...old, id, outlet_id: outlet, catalogue_id: def.id, name: def.name, category: def.category || 'Other',
+        kind: def.kind || 'GOODS', price: Number(price), reorder: def.reorder === undefined || def.reorder === '' ? null : def.reorder, expiry: def.expiry || null, catalogue_expiry: def.expiry || null,
+        supplier_id: def.supplier_id || null, active: def.active !== false, pending: true, updated_at: meta.at };
+      last = st.items[id];
+    });
+    return last || { id: def.id };
+  });
+
+  // ---------------------------------------------------------------- the bell: items that have reached their reorder level (worked out here, from the stock)
+  const stockNotices = () => oneAtATime(async () => {
+    const p = await getProfile();
+    if (!isOwner(p)) return;
+    const low = new Map(Object.values((await getStock()).items).filter((i) => i.active && !S.isService(i) && i.reorder !== null && i.reorder !== undefined && i.qty_m <= i.reorder * 1000)
+      .map((i) => [`low-stock-${i.id}`, i]));
+    const all = await read(K(NOTE_KEY), []);
+    const next = all.filter((n) => n.type !== 'low_stock' || low.has(n.id));                  // restocked: the notice goes, and can come again later
+    low.forEach((i, id) => {
+      const message = `${S.qtyText(Math.max(i.qty_m, 0))} left (reorder level ${i.reorder}). Record a Business Purchase when it arrives.`;
+      const have = next.find((n) => n.id === id);
+      if (have) have.message = message;
+      else next.push({ id, type: 'low_stock', item_id: i.id, title: `Reorder ${i.name}`, message, read: false, created_at: now() });
+    });
+    if (JSON.stringify(next) !== JSON.stringify(all)) await write(K(NOTE_KEY), next);
+  });
+
   const updateItem = (id, changes) => stockChange('items_prices', (st, meta) => S.updateItem(st, id, changes, meta));
   const receiveStock = (id, input) => stockChange('receive_stock', (st, meta) => S.receive(st, id, { ...input, type: 'RECEIVE', ref: null }, meta));
   const writeOffStock = (id, input) => stockChange('writeoff', (st, meta) => S.writeOff(st, id, input, meta));
@@ -310,7 +370,7 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
     const sums = [...byDay].map(([day, rows]) => ({ ...D.mergeSummaries(rows, []), day }));
     const d = await getData();
     const st = await getStock();
-    return { from: first, to, today, earliest, sums, items: Object.values(st.items), days: SS.daysHere(st), moves: st.moves || [], users: inputsFrom(d, p).users.concat(d.users || []),
+    return { from: first, to, today, earliest, sums, items: Object.values(st.items), days: SS.daysHere(st), moves: (st.moves || []).filter((m) => m.type !== 'SUPPLIER_BUY'), suppliers: Object.values(st.suppliers), users: inputsFrom(d, p).users.concat(d.users || []),
       debts: await lipaCustomers(), supplierDebts: await supplierLipaList(), profit: await profit(a, z), asOf: st.as_of || null, unsent: (st.outbox || []).length };
   }
 
@@ -320,7 +380,7 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
     if (syncing) return syncing;
     syncing = (async () => {
       const p = await getProfile();
-      if (!p || p.active === false || !hasItemList(p)) return { skipped: true };
+      if (!p || p.active === false) return { skipped: true };
       await sendPhotos(api);
       for (;;) {                                                                      // send, at most 500 at a time
         const st = await oneAtATime(getStock);
@@ -328,19 +388,21 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
         // on a shared phone each person's changes are sent only while that person is signed in, so they are never credited to someone else
         const lines = st.moves.filter((m) => unsent.has(m.id) && (!m.by || !m.by.user_id || m.by.user_id === p.business_user_id)).slice(0, 500);
         const items = st.dirty.map((id) => st.items[id]).filter(Boolean).slice(0, 500);
-        if (!lines.length && !items.length) break;
-        const res = await api.push(businessId, { items: items.map(SS.itemForServer), lines });
+        const suppliers = st.supplierDirty.map((id) => st.suppliers[id]).filter(Boolean).slice(0, 500);
+        if (!lines.length && !items.length && !suppliers.length) break;
+        const res = await api.push(businessId, { items: items.map(SS.itemForServer), lines, ...(suppliers.length ? { suppliers } : {}) });
         const refused = new Set(res.rejected.map((r) => r.id));
-        const done = new Set([...res.lines, ...res.items, ...refused]);
+        const done = new Set([...res.lines, ...res.items, ...(res.suppliers || []), ...refused]);
         await oneAtATime(async () => {
           const now2 = await getStock();
           now2.outbox = now2.outbox.filter((id) => !done.has(id));
           now2.dirty = now2.dirty.filter((id) => !done.has(id) || (now2.items[id] && items.some((i) => i.id === id && i.updated_at !== now2.items[id].updated_at)));
           now2.moves = now2.moves.filter((m) => !refused.has(m.id));
+          now2.supplierDirty = now2.supplierDirty.filter((id) => !done.has(id) || suppliers.some((x) => x.id === id && x.updated_at !== now2.suppliers[id].updated_at));
           now2.refused = (now2.refused || 0) + refused.size;
           await write(K(STOCK_KEY), now2);
         });
-        if (![...lines, ...items].some((x) => done.has(x.id))) break;
+        if (![...lines, ...items, ...suppliers].some((x) => done.has(x.id))) break;
       }
       let server = await api.get(businessId);
       if (server.business_id && String(server.business_id).toLowerCase() !== String(businessId).toLowerCase()) rule('WRONG_BUSINESS', 'That stock belongs to another business.');
@@ -393,14 +455,15 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
   }
 
   /** `items` is either calculator lines or cart lines [{item_id, qty, price (buying price each), expiry?}], which are added to stock. */
-  const recordPurchase = (input) => (hasItemLines(input.items) ? oneAtATime(() => savePurchase(input)) : savePurchase(input));
+  const recordPurchase = (input) => (hasItemLines(input.items) || input.supplierId ? oneAtATime(() => savePurchase(input)) : savePurchase(input));
 
-  async function savePurchase({ items, paymentMethod, supplierName, supplierPhone, dueDate, clientId }) {
+  async function savePurchase({ items, paymentMethod, supplierName, supplierPhone, dueDate, clientId, supplierId }) {
     const { p, me } = await ctx();
     if (!canSee(p, 'PURCHASE')) rule('TILE_NOT_ALLOWED', 'The Administrator has not allowed Business Purchases for you.');
-    const stock = hasItemLines(items) ? await getStock() : null;
-    if (stock && !mayReceiveStock(p)) rule('TILE_NOT_ALLOWED', 'Buying items into stock needs the Receive stock permission.');
-    const its = stock ? asRule(() => S.purchaseLines(stock, items)) : cleanItems(items);
+    const stock = hasItemLines(items) || supplierId ? await getStock() : null;
+    const supplier = supplierId ? stock.suppliers[supplierId] : null;           // optional: a purchase is fine with no supplier
+    if (hasItemLines(items) && !mayReceiveStock(p)) rule('TILE_NOT_ALLOWED', 'Buying items into stock needs Business Purchases to be switched on for you.');
+    const its = hasItemLines(items) ? asRule(() => S.purchaseLines(stock, items)) : cleanItems(items);
     const total = R.money(its.reduce((s, i) => s + R.cents(i.amount), 0));
     if (!its.length || its.some((i) => !(i.amount > 0)) || !(total > 0)) rule('NO_AMOUNT', 'Please enter the purchase amount first.');
     const pm = String(paymentMethod || 'CASH').toUpperCase();
@@ -415,8 +478,16 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
       if (!dueDate || dueDate <= R.eatDateString(now())) rule('BAD_DUE', 'Due date must be after today. Lipa Later is for future payment.');
       Object.assign(rec, { supplier_name: name, supplier_phone: phone, due_date: dueDate });
     }
+    if (supplier) Object.assign(rec, { supplier_id: supplier.id, supplier_name: rec.supplier_name || supplier.name });
     const d = await getData(); d.purchases.push(rec); await saveData(d);
-    if (stock) { asRule(() => S.applyRecord(stock, rec.client_id, 'PURCHASE', its, metaFor(me))); await saveStock(stock); }
+    if (stock) {
+      if (hasItemLines(items)) asRule(() => S.applyRecord(stock, rec.client_id, 'PURCHASE', its, metaFor(me)));
+      if (supplier) {
+        S.supplierBuy(stock, supplier.id, { ref: rec.client_id, amount: total, method: pm }, metaFor(me));
+        if (isOwner(p)) its.forEach((l) => { const i = l.item_id && stock.items[l.item_id]; if (i && !i.supplier_id && !i.outlet_id) { i.supplier_id = supplier.id; i.updated_at = new Date(now()).toISOString(); stock.dirty.push(i.id); } });
+      }
+      await saveStock(stock);
+    }
     await queue('purchase_entry', '/business/purchases', { client_id: rec.client_id, items: its, total, payment_method: pm, trading_at: rec.trading_at,
       supplier_name: rec.supplier_name, supplier_phone: rec.supplier_phone, due_date: rec.due_date }, 'high');
     return rec;
@@ -617,6 +688,14 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
       rec.status = 'corrected'; rec.corrected_at = new Date(now()).toISOString();
       return q;
     });
+    if (out.rec.supplier_id) {                                                   // the supplier's figure follows the corrected amount
+      const { me } = await ctx();
+      await oneAtATime(async () => {
+        const st = await getStock();
+        const diff = Math.round((out.rec.total - S.supplierBought(st, out.rec.client_id)) * 100) / 100;
+        if (diff) { S.supplierBuy(st, out.rec.supplier_id, { ref: out.rec.client_id, amount: diff, method: out.rec.payment_method }, metaFor(me)); await saveStock(st); }
+      });
+    }
     await queue('record_correction', `/business/records/${encodeURIComponent(clientId)}/correct`,
       { client_id: out.changeId, record_client_id: clientId, acted_at: out.actedAt, ...out.queued }, 'high');
     return out.rec;
@@ -745,8 +824,8 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
   // A notice is made when a statement request older than 3 months is FULFILLED (the Administrator prepared it: status 'ready') for the first time on this phone. At most 50 are kept;
   // read ones older than 30 days are dropped. Nothing is stored on the server for this.
   const NOTE_KEY = 'notifications';
-  const listNotifications = async () => (await read(K(NOTE_KEY), [])).sort((a, b) => b.created_at - a.created_at);
-  const unreadNotificationCount = async () => (await read(K(NOTE_KEY), [])).filter((n) => !n.read).length;
+  const listNotifications = async () => { await stockNotices().catch(() => {}); return (await read(K(NOTE_KEY), [])).sort((a, b) => b.created_at - a.created_at); };
+  const unreadNotificationCount = async () => { await stockNotices().catch(() => {}); return (await read(K(NOTE_KEY), [])).filter((n) => !n.read).length; };
   async function markNotificationsRead(ids = null) {
     const all = await read(K(NOTE_KEY), []); let changed = 0;
     all.forEach((n) => { if (!n.read && (!ids || ids.includes(n.id))) { n.read = true; changed += 1; } });
@@ -757,7 +836,8 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
     const all = await read(K(NOTE_KEY), []);
     if (all.some((x) => x.id === n.id)) return false;
     const cut = now() - 30 * 86400000;
-    const kept = [{ ...n, read: false, created_at: now() }, ...all.filter((x) => !(x.read && x.created_at < cut))].sort((a, b) => b.created_at - a.created_at).slice(0, 50);
+    const rest = all.filter((x) => x.type !== 'low_stock');
+    const kept = [...[{ ...n, read: false, created_at: now() }, ...rest.filter((x) => !(x.read && x.created_at < cut))].sort((a, b) => b.created_at - a.created_at).slice(0, 50), ...all.filter((x) => x.type === 'low_stock')];
     await write(K(NOTE_KEY), kept);
     return true;
   }
@@ -899,5 +979,5 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
     reportInputs, report, myTotals, homeToday, lipaCustomers, recordLipaPayment, supplierLipaList, recordSupplierPayment, purchaseSpent, canChange, correctRecord, voidRecord, transactions, buildStatement, closeDays, historyView, periodTotals, transactionsView, summariesInRange,
     listStatements, saveStatement, listRequests, requestStatement, mergeBundle, applyRequests, runRetention, clearAll,
     listNotifications, unreadNotificationCount, markNotificationsRead,
-    listItems, itemHistory, savePhoto, getPhotos, profit, reportData, checkStockSale, takeStockSale, returnStock, stockInfo, stockMovement, syncStock, decideCount, addItem, updateItem, receiveStock, writeOffStock, countStock };
+    listItems, itemHistory, savePhoto, getPhotos, profit, reportData, checkStockSale, takeStockSale, returnStock, stockInfo, stockMovement, syncStock, decideCount, addItem, updateItem, receiveStock, writeOffStock, countStock, listSuppliers, saveSupplier, putCanteenItem };
 }

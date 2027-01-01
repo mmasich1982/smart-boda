@@ -21,6 +21,7 @@ STEP_012 = "012_catalogue_one_picture"
 STEP_013 = "013_sale_mode_team_permissions"
 STEP_015 = "015_preorder_accepted"
 STEP_016 = "016_photos_history_profit"
+STEP_017 = "017_three_team_roles"
 
 
 def _is_pg(db: Session) -> bool:
@@ -98,6 +99,40 @@ def apply_016(db: Session) -> str:
     return "applied"
 
 
+def apply_017(db: Session) -> str:
+    """Three roles only, Sell always on. Anyone who held a stock permission has it switched off, with the time noted, so work saved on their phone before now is still accepted."""
+    from datetime import datetime, timezone
+    from app.models.business import BusinessUser, BusinessUserPermission
+    from app.models.canteen import CanteenUserPerm
+    now = datetime.now(timezone.utc).isoformat()
+    columns = {"receive_stock": "can_receive_stock", "writeoff": "can_writeoff", "count_stock": "can_count", "items_prices": None, "view_reports": "can_view_reports"}
+    rows = {r.business_user_id: r for r in db.query(BusinessUserPermission).all()}
+    canteen = {r.business_user_id: r for r in db.query(CanteenUserPerm).all()}
+    changed = 0
+    for uid in set(rows) | set(canteen):
+        row, extra = rows.get(uid), canteen.get(uid)
+        held = [p for p, col in columns.items() if (row is not None and getattr(row, p)) or (extra is not None and col and getattr(extra, col))]
+        if not held:
+            continue
+        if row is None:
+            bu = db.query(BusinessUser).filter_by(id=uid).first()
+            if bu is None:
+                continue
+            row = BusinessUserPermission(business_user_id=uid, business_id=bu.business_id)
+            db.add(row)
+        row.removed_at = {**(row.removed_at or {}), **{p: now for p in held}}
+        for p in held:
+            setattr(row, p, False)
+            if extra is not None and columns[p]:
+                setattr(extra, columns[p], False)
+        changed += 1
+    for row in db.query(BusinessUserPermission).filter(BusinessUserPermission.sell.is_(False)).all():
+        row.sell = True                                     # Sell cannot be switched off any more
+        changed += 1
+    db.commit()
+    return f"applied, {changed} people"
+
+
 def run(db: Session) -> dict:
     """Apply what is missing. Returns {step: message}. Never raises."""
     out = {}
@@ -107,7 +142,7 @@ def run(db: Session) -> dict:
             # A session-level advisory lock belongs to ONE connection, so it is taken and released on a connection kept just for this (the ORM session may use others while it commits).
             lock_conn = db.get_bind().connect()
             lock_conn.execute(text("SELECT pg_advisory_lock(:k)"), {"k": LOCK_KEY})
-        for step, fn in ((STEP_013, apply_013), (STEP_015, apply_015), (STEP_016, apply_016), (STEP_011, apply_011), (STEP_012, apply_012)):
+        for step, fn in ((STEP_013, apply_013), (STEP_015, apply_015), (STEP_016, apply_016), (STEP_017, apply_017), (STEP_011, apply_011), (STEP_012, apply_012)):
             try:
                 if step == STEP_012 and _logged(db, step):
                     # 012's data steps are safe to repeat and cheap: keep converting 5.0 pictures in batches on later starts until none remain

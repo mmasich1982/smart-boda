@@ -29,7 +29,7 @@ export default function CanteenSaleMoreScreen({ navigation }) {
 
   const res = useLoad(async () => {
     if (!c.boot) return null;
-    if (c.online && outletId) {
+    if (c.online && outletId && !c.unsentItems) {
       try { return await c.client.get('/items/search', { outlet_id: outletId, q: q.trim() || undefined, category_id: cat || undefined, page, page_size: 11 }); } catch { /* saved copy */ }
     }
     return localSearch(c.boot, { q, category_id: cat, page, page_size: 11 });

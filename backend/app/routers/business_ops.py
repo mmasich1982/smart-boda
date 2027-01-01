@@ -14,7 +14,7 @@
 # Rules live in services/business_net_profit_service.py (one formula everywhere). Every create is idempotent on a client id.
 from datetime import datetime, timezone, timedelta, date
 from decimal import Decimal
-from typing import List, Optional
+from typing import List, Optional, Literal
 import uuid
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -56,7 +56,7 @@ class Ctx:
         own, default = ((self.bu.can_see_purchases, self.biz.sales_can_see_purchases) if kind == PURCHASE
                         else (self.bu.can_see_expenses, self.biz.sales_can_see_expenses))
         allowed = bool(default if own is None else own)
-        return allowed and self.stock if kind == PURCHASE else allowed      # purchases show buying prices: a stock permission is needed too
+        return allowed
 
     def was_allowed_at(self, kind, when):
         """An offline person saved a purchase / expense while the tile was on; the server accepts it if the permission only changed after."""
@@ -370,21 +370,19 @@ def _save(db, *rows):
 
 # ------------------------------------------------------------------------------------------------ Team (RELEASE 5.5 build 2)
 class TeamPermsIn(BaseModel):
-    """Only the permissions being changed are sent."""
+    """Only the roles being changed are sent. There are three: Sell (always on), Business Purchases and Business Expenses."""
     model_config = ConfigDict(extra="forbid")
-    sell: Optional[bool] = None
-    receive_stock: Optional[bool] = None
-    writeoff: Optional[bool] = None
-    count_stock: Optional[bool] = None
-    view_reports: Optional[bool] = None
-    items_prices: Optional[bool] = None
+    sell: Optional[Literal[True]] = None
+    purchases: Optional[bool] = None
+    expenses: Optional[bool] = None
 
     def changes(self) -> dict:
         return {k: v for k, v in self.model_dump(exclude_unset=True).items() if v is not None}
 
 
 def _member_row(db, c: Ctx, u: BusinessUser) -> dict:
-    return {"business_user_id": str(u.id), "full_name": u.full_name, "status": u.status, "permissions": TP.load(db, u, c.biz.business_type_code)}
+    theirs = Ctx(u, c.biz)
+    return {"business_user_id": str(u.id), "full_name": u.full_name, "status": u.status, "permissions": {"sell": True, "purchases": theirs.can(PURCHASE), "expenses": theirs.can(EXPENSE)}}
 
 
 @router.get("/team")
@@ -403,8 +401,13 @@ def team_update(business_user_id: uuid.UUID, body: TeamPermsIn, rider=Depends(ge
     if not u:
         raise HTTPException(404, {"code": "NOT_FOUND", "message": "Person not found in this business."})
     changes = body.changes()
-    if changes:
-        TP.save(db, c.biz, u, changes, c.bu.full_name)
+    changed = False
+    for role, column in (("purchases", "can_see_purchases"), ("expenses", "can_see_expenses")):
+        if role in changes:
+            setattr(u, column, changes[role])
+            changed = True
+    if changed:
+        u.perm_changed_at = _now()                       # work saved offline before a role was taken away is still accepted
         db.commit()
     return _member_row(db, c, u)
 

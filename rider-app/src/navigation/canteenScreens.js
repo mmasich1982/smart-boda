@@ -17,8 +17,8 @@ import CanteenStudentsScreen from '../screens/canteen/CanteenStudentsScreen';
 import CanteenStudentFormScreen from '../screens/canteen/CanteenStudentFormScreen';
 import CanteenPreordersScreen from '../screens/canteen/CanteenPreordersScreen';
 import CanteenPreorderNewScreen from '../screens/canteen/CanteenPreorderNewScreen';
-import { CanteenReceiveStockScreen, CanteenWriteoffScreen, CanteenStockCountScreen } from '../screens/canteen/CanteenStockRoutes';
-import { CanteenItemsHubScreen, CanteenUnitsScreen, CanteenCategoriesScreen, CanteenSuppliersScreen } from '../screens/canteen/CanteenCatalogueScreens';
+import { CanteenItemsHubScreen, CanteenUnitsScreen, CanteenCategoriesScreen } from '../screens/canteen/CanteenCatalogueScreens';
+import SuppliersPanel from '../screens/business/stock/SuppliersPanel';
 import CanteenItemsScreen from '../screens/canteen/CanteenItemsScreen';
 import CanteenItemFormScreen from '../screens/canteen/CanteenItemFormScreen';
 import CanteenPriceListScreen from '../screens/canteen/CanteenPriceListScreen';
@@ -34,9 +34,8 @@ import CanteenTeamPermsScreen from '../screens/canteen/CanteenTeamPermsScreen';
 export const CANTEEN_ROUTES = {
   CanteenSale: NewSaleScreen, CanteenSaleMore: CanteenSaleMoreScreen, CanteenReceipt: CanteenReceiptScreen, CanteenTopup: CanteenTopupScreen,
   CanteenStudents: CanteenStudentsScreen, CanteenStudentForm: CanteenStudentFormScreen, CanteenPreorders: CanteenPreordersScreen, CanteenPreorderNew: CanteenPreorderNewScreen,
-  CanteenReceiveStock: CanteenReceiveStockScreen, CanteenWriteoff: CanteenWriteoffScreen, CanteenStockCount: CanteenStockCountScreen,
   CanteenItemsHub: CanteenItemsHubScreen, CanteenUnits: CanteenUnitsScreen, CanteenCategories: CanteenCategoriesScreen, CanteenItems: CanteenItemsScreen, CanteenItemForm: CanteenItemFormScreen,
-  CanteenPriceList: CanteenPriceListScreen, CanteenSuppliers: CanteenSuppliersScreen, CanteenSuggestedPO: CanteenPurchaseOrderScreen,
+  CanteenPriceList: CanteenPriceListScreen, CanteenSuppliers: SuppliersPanel, CanteenSuggestedPO: CanteenPurchaseOrderScreen,
   CanteenShiftClose: CanteenShiftCloseScreen, CanteenQueries: CanteenQueriesScreen, CanteenOutlet: CanteenOutletScreen,
   CanteenSalesToday: CanteenSalesTodayScreen, CanteenHome: CanteenHomeScreen, CanteenApprovals: CanteenApprovalsScreen, CanteenTeamPerms: CanteenTeamPermsScreen,
 };

@@ -13,7 +13,7 @@ export const OWNER_ROUTES = ['DailyTradeSummary', 'YesterdayNetProfit', 'Busines
 export const PURCHASE_ROUTES = ['BusinessPurchases', 'RecordPurchase', 'PurchaseHistory', 'SupplierLipaDetails', 'SupplierLipaReport', 'RecordSupplierPayment', 'SupplierLipaAgeing'];
 export const EXPENSE_ROUTES = ['BusinessExpenses', 'RecordExpense', 'ExpenseHistory'];
 export const ITEM_ROUTES = ['BusinessItems', 'ItemForm', 'StarterItems'];                      // RELEASE 5.5 build 2: Items & Stock
-export const STOCK_TILE_ROUTES = { SuggestedOrder: ['reorder'], ShiftClose: ['shift'], Reports: ['reports'] };
+export const STOCK_TILE_ROUTES = { ShiftClose: ['shift'] };
 export const MULTI_BUSINESS_ROUTES = ['BusinessSwitcher', 'AllBusinesses'];       // MULTIPLE BUSINESSES: Owners only (staff belong to one business)
 
 const isOwner = (p) => !!p && p.role === 'OWNER';
@@ -39,7 +39,7 @@ export function guardBusinessRoute(routeName, profile) {
   if (!profile) return 'BusinessHome';
   if (profile.active === false) return 'BusinessHome';
   const t = businessHomeTiles(profile);
-  if ((OWNER_ROUTES.includes(routeName) || MULTI_BUSINESS_ROUTES.includes(routeName)) && !t.performance) return 'BusinessHome';
+  if ((OWNER_ROUTES.includes(routeName) || MULTI_BUSINESS_ROUTES.includes(routeName) || ['SuggestedOrder', 'Reports', 'Suppliers'].includes(routeName)) && !t.performance) return 'BusinessHome';
   if (PURCHASE_ROUTES.includes(routeName) && !t.purchases) return 'BusinessHome';
   if (EXPENSE_ROUTES.includes(routeName) && !t.expenses) return 'BusinessHome';
   if (ITEM_ROUTES.includes(routeName) && !t.items) return 'BusinessHome';

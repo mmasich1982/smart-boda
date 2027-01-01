@@ -17,7 +17,7 @@ const KEPT = (data) => `data:image/jpeg;base64,${data}`;
 const FINAL = [400, 403, 404, 409, 413, 415, 422];
 const statusOf = (e) => (e && (e.status || (e.response && e.response.status))) || 0;
 
-export function createCanteenPictures({ kv, businessId, post, del, download }) {
+export function createCanteenPictures({ kv, businessId, post, del, download, notYet }) {
   const bid = String(businessId).toLowerCase();
   const read = async (k, fallback) => { try { const v = await kv.get(k); return v ? (typeof v === 'string' ? JSON.parse(v) : v) : fallback; } catch { return fallback; } };
   const write = (k, v) => kv.set(k, JSON.stringify(v));
@@ -48,8 +48,9 @@ export function createCanteenPictures({ kv, businessId, post, del, download }) {
   function send() {
     if (sending) return sending;
     sending = (async () => {
+      const unsent = new Set(notYet ? await notYet() : []);                                              // items the server does not have yet
       for (const [itemId, entry] of Object.entries(await read(QUEUE, {}))) {
-        if (entry.failed) continue;
+        if (entry.failed || unsent.has(itemId)) continue;
         let failed = null;
         try {
           if (entry.data) {

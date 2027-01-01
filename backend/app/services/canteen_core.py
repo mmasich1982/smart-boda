@@ -91,8 +91,8 @@ class Perm:
         self.row = row
         self.outlet_ids = [] if (is_owner or not row) else [str(x) for x in (row.outlet_ids or [])]
         for f in self.FLAGS:
-            default = {"can_topup": True, "can_preorder": True}.get(f, False)
-            setattr(self, f, True if is_owner else (bool(getattr(row, f)) if row else default))
+            # step 4d: what a Sales/Service Person does here comes with Sell (top-up and pre-orders). Stock, students and reports are the Owner's.
+            setattr(self, f, True if is_owner else f in ("can_topup", "can_preorder"))
 
     def outlet_ok(self, outlet_id) -> bool:
         return self.is_owner or not self.outlet_ids or str(outlet_id) in self.outlet_ids

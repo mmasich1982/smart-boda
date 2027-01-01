@@ -1,16 +1,16 @@
-//rider-app/src/screens/business/stock/ItemPurchase.js
+// rider-app/src/screens/business/stock/ItemPurchase.js
 // SMART BIZNA RELEASE 5.5 build 2: the Stock / Items tab of Record Purchase: pick the items bought, give the quantity and the buying price of each. Saving adds them to stock.
 import React, { useState } from 'react';
 import { Alert, Text, View } from 'react-native';
 import { Screen, BackLink, Title, Card, Row, Tabs, Field, Btn, Hint, Empty, ShortcutBar, s, C } from '../BizUI';
 import BizDateField from '../BizDateField';
 import ItemGrid from './ItemGrid';
+import SupplierPicker from './SupplierPicker';
 import store, { BusinessRuleError } from '../../../offline/businessRepository';
 import { lineCents, isService } from '../../../offline/stockEngine';
 import { eatDateString } from '../../../offline/businessReportUtils';
 import { useBizDraft, useBizData } from '../../../hooks/useBusiness';
 import useShortcuts, { useReportTiles } from '../../../hooks/useShortcuts';
-import { mayDo } from '../../../utils/saleModes';
 import { kes, defaultDueDate } from '../../../utils/businessFormat';
 
 const METHODS = [{ key: 'CASH', label: 'Cash' }, { key: 'MPESA', label: 'M-Pesa' }, { key: 'CARD', label: 'Card' }, { key: 'LIPA_LATER', label: 'Lipa Later' }];
@@ -21,8 +21,9 @@ export default function ItemPurchase({ navigation, tabs, profile }) {
   const { data, reload } = useBizData(() => store.listItems(), [profile && profile.business_id]);
   const items = (data || []).filter((i) => !isService(i));
   const byId = Object.fromEntries(items.map((i) => [i.id, i]));
-  const draft = useBizDraft('purchase_items', { cart: [], pm: 'CASH', name: '', phone: '', due: defaultDueDate() });
-  const { cart, pm, name, phone, due } = draft.value;
+  const draft = useBizDraft('purchase_items', { cart: [], pm: 'CASH', name: '', phone: '', due: defaultDueDate(), supplier: null });
+  const { cart, pm, name, phone, due, supplier } = draft.value;
+  const owner = !!profile && profile.role === 'OWNER';
   const upd = (patch) => draft.setValue((d) => ({ ...d, ...patch }));
   const setLine = (id, patch) => draft.setValue((d) => ({ ...d, cart: d.cart.map((l) => (l.item_id === id ? { ...l, ...patch } : l)) }));
   const shortcuts = useShortcuts('purchase');
@@ -31,13 +32,13 @@ export default function ItemPurchase({ navigation, tabs, profile }) {
   const amount = (l) => lineCents(num(l.price), Math.round(num(l.qty) * 1000)) / 100;
   const total = lines.reduce((sum, l) => sum + Math.round(amount(l) * 100), 0) / 100;
   const ready = lines.length > 0 && lines.every((l) => num(l.qty) > 0 && num(l.price) > 0);
-  const pick = (i) => draft.setValue((d) => (d.cart.some((l) => l.item_id === i.id) ? d : { ...d, cart: [...d.cart, { item_id: i.id, qty: '1', price: i.avg_cost ? String(i.avg_cost) : '', expiry: '' }] }));
+  const pick = (i) => draft.setValue((d) => (d.cart.some((l) => l.item_id === i.id) ? d : { ...d, cart: [...d.cart, { item_id: i.id, qty: '1', price: owner && i.avg_cost ? String(i.avg_cost) : '', expiry: '' }] }));
 
   const save = async () => {
     if (busy) return;
     setBusy(true);
     try {
-      await store.recordPurchase({ items: lines.map((l) => ({ item_id: l.item_id, qty: l.qty, price: l.price, expiry: l.expiry })), paymentMethod: pm, supplierName: name, supplierPhone: phone, dueDate: due });
+      await store.recordPurchase({ items: lines.map((l) => ({ item_id: l.item_id, qty: l.qty, price: l.price, expiry: l.expiry })), paymentMethod: pm, supplierName: name, supplierPhone: phone, dueDate: due, supplierId: supplier });
       draft.clear(); reload();
       navigation.navigate('PurchaseHistory');
     } catch (e) { Alert.alert('Record Purchase', e instanceof BusinessRuleError ? e.message : 'We could not save this. Please try again.'); } finally { setBusy(false); }
@@ -50,8 +51,8 @@ export default function ItemPurchase({ navigation, tabs, profile }) {
       {tabs}
       {!items.length ? (
         <View>
-          <Empty>There are no stock items on this phone yet. {mayDo(profile, 'items_prices') ? 'Add them first.' : 'The Business Owner, or a person given "Items and prices", can add them.'}</Empty>
-          {mayDo(profile, 'items_prices') ? <Btn label="Add items" onPress={() => navigation.navigate('BusinessItems')} /> : null}
+          <Empty>There are no stock items on this phone yet. {owner ? 'Add them first.' : 'The Business Owner adds them.'}</Empty>
+          {owner ? <Btn label="Add items" onPress={() => navigation.navigate('BusinessItems')} /> : null}
         </View>
       ) : (
         <View>
@@ -70,6 +71,7 @@ export default function ItemPurchase({ navigation, tabs, profile }) {
             ))}
             <Row k="Total" v={kes(total)} bold color={total > 0 ? C.green : C.soft} />
           </Card>
+          <SupplierPicker profile={profile} value={supplier} onChange={(id, x) => upd({ supplier: id, ...(x ? { name: x.name, phone: x.phone || '' } : {}) })} />
           <Text style={s.label}>Payment method</Text>
           <Tabs tabs={METHODS} value={pm} onChange={(v) => upd({ pm: v })} />
           {pm === 'LIPA_LATER' ? (

@@ -27,19 +27,19 @@ export default function NotificationsScreen({ navigation }) {
     <Screen>
       <BackLink label="← Home" onPress={() => navigation.navigate('BusinessHome')} />
       <Title>Notifications</Title>
-      <Sub>Messages about your requests, for example a statement that Smart Bizna Admin has prepared.</Sub>
+      <Sub>Items to reorder, and messages about your requests.</Sub>
       <Pager {...pg} onChange={setPage} />
       {pg.rows.map((n) => (
-        <Card key={n.id} onPress={n.type === 'statement_ready' ? () => navigation.navigate('StatementList') : undefined}>
+        <Card key={n.id} onPress={n.type === 'statement_ready' ? () => navigation.navigate('StatementList') : n.type === 'low_stock' ? () => navigation.navigate('BusinessItems', { menu: 'reorder' }) : undefined}>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' }}>
-            <Text style={{ fontWeight: '800', color: C.ink, fontSize: 15, marginRight: 8 }}>{n.type === 'statement_ready' ? '📄 ' : ''}{n.title}</Text>
+            <Text style={{ fontWeight: '800', color: C.ink, fontSize: 15, marginRight: 8 }}>{n.type === 'statement_ready' ? '📄 ' : n.type === 'low_stock' ? '📦 ' : ''}{n.title}</Text>
             {fresh.current && fresh.current.has(n.id) ? <Badge text="New" tone="green" /> : null}
           </View>
           <Text style={[s.hint, { marginTop: 4 }]}>{n.message}</Text>
           <Hint>{fmtDateTime(n.created_at)}</Hint>
         </Card>
       ))}
-      {!list.length ? <Empty>You have no notifications yet. When Smart Bizna Admin prepares a statement you requested, you will be told here.</Empty> : null}
+      {!list.length ? <Empty>You have no notifications yet. Items that reach their reorder level, and statements Smart Bizna Admin prepares for you, appear here.</Empty> : null}
       <Pager {...pg} onChange={setPage} />
     </Screen>
   );

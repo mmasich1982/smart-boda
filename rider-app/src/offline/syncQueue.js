@@ -1,3 +1,4 @@
+// rider-app/src/offline/syncQueue.js
 /**
  * ============================================================================
  * SMART-BODA SUBSCRIPTION PAYMENT SYNC QUEUE - COMPLETE FIXED VERSION
@@ -535,6 +536,22 @@ export async function processPendingSync() {
       // AFTER FIX:  let syncEndpoint; (outside try block - accessible everywhere)
       let syncEndpoint;
       let requestConfig = {}; // For axios config options (headers, etc)
+
+      // RELEASE 5.5 build 2 step 4d: a canteen sale of an item made without internet waits until the item itself has arrived
+      if (item.type === 'canteen_sale' && item.data && item.data.business_id) {
+        let waits = false;
+        try {
+          const newItems = require('./canteenNewItemsFor').default(item.data.business_id);
+          await newItems.send();
+          const unsent = new Set(await newItems.pendingIds());
+          waits = (item.data.lines || []).some((l) => unsent.has(l.item_id));
+        } catch { /* send the sale as before */ }
+        if (waits) {
+          skipped++;
+          skippedItems.push({ id: item.id, type: item.type, reason: 'waiting_for_new_item', skippedAt: getEastAfricanTimeISO() });
+          continue;
+        }
+      }
       
       try {
         // ✅ FIXED: Special endpoint routing for different sync types

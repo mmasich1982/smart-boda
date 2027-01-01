@@ -1,9 +1,10 @@
-//admin-console/src/components/SaleModeSelect.jsx
-// SMART BIZNA RELEASE 5.5 build 2: the sale mode (chosen by the Administrator) and the six Team permissions, in the words used in the app.
+// admin-console/src/components/SaleModeSelect.jsx
+// SMART BIZNA RELEASE 5.5 build 2: the sale mode (chosen by the Administrator) and the three Team roles, in the words used in the app.
+// Sell is always on; Business Purchases and Business Expenses are off until the Owner or the Administrator switches them on.
 import React from 'react';
 
 export const SALE_MODES = [['CALCULATOR', 'Calculator'], ['ITEMS', 'Stock / Items'], ['BOTH', 'Both']];
-export const TEAM_PERMISSIONS = [['sell', 'Sell'], ['receive_stock', 'Receive stock'], ['writeoff', 'Write-off'], ['count_stock', 'Count stock'], ['items_prices', 'Items and prices']];
+export const TEAM_ROLES = [['sell', 'Sell'], ['purchases', 'Business Purchases'], ['expenses', 'Business Expenses']];
 
 export default function SaleModeSelect({ value, onChange, error, label = 'How are sales and purchases captured? *' }) {
   return (

@@ -6,6 +6,7 @@
 import csv
 import io
 import re
+import uuid
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -69,13 +70,15 @@ def list_simple(db: Session, business_id, what):
 
 
 def _may_items(actor: K.Actor):
-    """Items, prices and pictures: the Owner, the Administrator, or a person given "Items and prices"."""
+    """Items, prices and pictures: the Owner or the Administrator."""
     if not (actor.is_owner_or_admin or actor.items_prices):
-        raise K.CanteenError("OWNER_ONLY", "Only the Owner, or a person given Items and prices, can change this.", 403)
+        raise K.CanteenError("OWNER_ONLY", "Only the Business Owner can change this.", 403)
 
 
 def save_simple(db: Session, business_id, what, body: dict, actor: K.Actor, obj_id=None):
-    _only_owner(actor) if what == "suppliers" else _may_items(actor)
+    if what == "suppliers" and not actor.is_owner:          # the Administrator sees suppliers but does not create or change them
+        raise K.CanteenError("OWNER_ONLY", "Only the Business Owner can add or change suppliers.", 403)
+    _may_items(actor)
     model, fields = SIMPLE[what]
     o = db.query(model).filter_by(id=obj_id, business_id=business_id).first() if obj_id else None
     if obj_id and not o:
@@ -128,8 +131,33 @@ def save_item(db: Session, business_id, body: dict, actor: K.Actor, item_id=None
     it = db.query(M.CanteenItem).filter_by(id=item_id, business_id=business_id).first() if item_id else None
     if item_id and not it:
         raise K.CanteenError("NOT_FOUND", "Item not found.", 404)
+    body = dict(body)
+    # RELEASE 5.5 build 2 step 4d: a phone makes new items with or without internet. It names the item itself (body["id"]), so sending it again never makes a second one.
+    new_id = None
+    if not item_id and body.get("id"):
+        try:
+            new_id = uuid.UUID(str(body.pop("id")))
+        except ValueError:
+            raise K.CanteenError("BAD_ID", "The item could not be read.", 422)
+        it = db.query(M.CanteenItem).filter_by(id=new_id).first()
+        if it and str(it.business_id) != str(business_id):
+            raise K.CanteenError("DUPLICATE", "This item could not be saved.", 409)
+        item_id = new_id if it else None
+    if body.get("audience") in (None, "", "ALL"):              # the phone's "All"
+        body.pop("audience", None) if it else body.update(audience="BOTH")
+    for f in ("reorder_level", "reorder_qty"):                 # left blank = none
+        if f in body and body[f] in (None, ""):
+            body[f] = 0
+    if new_id:
+        # made without internet: nothing may stop it arriving, because its stock and sales follow it
+        body["name"] = _free_name(db, business_id, _name(body.get("name")), new_id)
+        for f, model in (("category_id", M.CanteenCategory), ("unit_id", M.CanteenUnit)):
+            if body.get(f) and not db.query(model.id).filter_by(id=body[f], business_id=business_id).first():
+                body[f] = None
     if not it:
         it = M.CanteenItem(business_id=business_id, name=_name(body.get("name")), audience=body.get("audience") or "BOTH", reorder_level=0, reorder_qty=0, active=True, pinned_outlets=[])
+        if new_id:
+            it.id = new_id
         db.add(it)
     elif body.get("name"):
         it.name = _name(body["name"])
@@ -150,9 +178,30 @@ def save_item(db: Session, business_id, body: dict, actor: K.Actor, item_id=None
         setattr(it, f, v)
     db.flush()
     CAT.link_if_catalogue_exists(db, it)          # RELEASE 5.5: a product already in the shared catalogue brings its picture
+    for p in body.get("prices") or []:                         # a new item may arrive with its selling prices
+        K.outlet_of(db, business_id, p.get("outlet_id"), actor.perm, need_active=False)
+        if p.get("selling_price") is None or Decimal(str(p["selling_price"])) < 0:
+            raise K.CanteenError("BAD_PRICE", "Enter a selling price of zero or more.", 422)
+        row = db.query(M.CanteenItemPrice).filter_by(item_id=it.id, outlet_id=p["outlet_id"]).first() or M.CanteenItemPrice(business_id=business_id, item_id=it.id, outlet_id=p["outlet_id"])
+        row.selling_price = Decimal(str(p["selling_price"]))
+        db.add(row)
+    if body.get("supplier_id"):
+        sup = db.query(M.CanteenSupplier).filter_by(id=body["supplier_id"], business_id=business_id).first()
+        if sup and not db.query(M.CanteenItemSupplier).filter_by(item_id=it.id, supplier_id=sup.id).first():
+            db.add(M.CanteenItemSupplier(business_id=business_id, item_id=it.id, supplier_id=sup.id, buy_price=Decimal(0), preferred=True))
     K.audit(db, business_id, actor, "SAVE_ITEM", "canteen_item", it.id, {k: str(body.get(k)) for k in body})
     _commit(db, "An item with this name already exists.")
     return item_dict(it)
+
+
+def _free_name(db: Session, business_id, name: str, item_id) -> str:
+    """The name, or "name (2)", "name (3)"... when another item (made on another phone) already has it."""
+    taken = {n.lower() for (n,) in db.query(M.CanteenItem.name).filter(M.CanteenItem.business_id == business_id, M.CanteenItem.id != item_id)}
+    out, n = name, 2
+    while out.lower() in taken:
+        tail = f" ({n})"
+        out, n = name[:80 - len(tail)] + tail, n + 1
+    return out
 
 
 def set_prices(db: Session, business_id, item_id, body: dict, actor: K.Actor):

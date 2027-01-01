@@ -18,6 +18,7 @@ export function fold(base, lines, seen = () => {}) {
   const out = {};
   Object.entries(base || {}).forEach(([id, v]) => { out[id] = { ...blank(), ...v, recent: [...(v.recent || [])] }; });
   lines.map((l, i) => [l, i]).sort((a, b) => ms(a[0].at) - ms(b[0].at) || a[1] - b[1]).forEach(([l]) => {
+    if (l.type === 'SUPPLIER_BUY') { seen(l, 0, null); return; }                  // money, not goods
     const q = out[l.item_id] || (out[l.item_id] = blank());
     if (l.type === 'ITEM_ADDED' || l.type === 'ITEM_CHANGED') { if (l.after && l.after.expiry !== undefined) q.expiry = l.after.expiry; return; }
     if (l.type === 'COUNT') {
@@ -69,6 +70,15 @@ export function foldForServer(server) {
 export function dayRows(base, lines, known = {}) {
   const days = {};
   fold(base, lines, (l, qtyM, avg) => {
+    if (l.type === 'SUPPLIER_BUY') {                              // what was bought from each supplier that day, in cents (a void is negative)
+      const day = eatDateString(ms(effOf(l)));
+      if (!days[day]) days[day] = JSON.parse(JSON.stringify(known[day] || {}));
+      const row = days[day][`sup:${l.supplier_id}`] || (days[day][`sup:${l.supplier_id}`] = {});
+      row.spend = (row.spend || 0) + cents(l.amount);
+      row.count = (row.count || 0) + (l.amount < 0 ? -1 : 1);
+      if (l.method === 'LIPA_LATER') row.owed = (row.owed || 0) + cents(l.amount);
+      return;
+    }
     const kind = IN.includes(l.type) ? 'in' : { SALE: 'sold', WRITEOFF: 'off', VOID: 'void', COUNT: 'count' }[l.type];
     if (!kind) return;
     const day = eatDateString(ms(effOf(l)));
@@ -111,7 +121,7 @@ export function movement(days, unfolded, from) {
   return sum;
 }
 
-const ITEM_FIELDS = ['id', 'name', 'category', 'kind', 'price', 'reorder', 'active', 'photo', 'updated_at'];
+const ITEM_FIELDS = ['id', 'name', 'category', 'kind', 'price', 'reorder', 'active', 'photo', 'supplier_id', 'updated_at'];
 export const itemForServer = (i) => Object.fromEntries(ITEM_FIELDS.map((f) => [f, i[f]]));
 
 /** Stock kept by step 2 (before sharing): everything on this phone still has to be sent. */
@@ -124,6 +134,8 @@ export function withSync(st) {
   }
   st.dirty = st.dirty || [];
   st.photoOutbox = st.photoOutbox || [];                // pictures taken here and not yet on the server
+  st.suppliers = st.suppliers || {};
+  st.supplierDirty = st.supplierDirty || [];
   return st;
 }
 
@@ -142,6 +154,11 @@ export function rebuild(st, raw) {
   const items = {};
   server.items.forEach((i) => { items[i.id] = { ...i }; });
   Object.values(st.items).forEach((mine) => { if (dirty.has(mine.id) && (!items[mine.id] || mine.updated_at >= items[mine.id].updated_at)) items[mine.id] = { ...mine }; });
+  Object.values(st.items).forEach((mine) => { if (mine.pending && !items[mine.id]) items[mine.id] = { ...mine }; });     // a canteen item made here, not yet in the server's list
+  const suppliers = {};
+  (server.suppliers || []).forEach((x) => { suppliers[x.id] = { ...x }; });
+  const unsentSuppliers = new Set(st.supplierDirty || []);
+  Object.values(st.suppliers || {}).forEach((x) => { if (unsentSuppliers.has(x.id)) suppliers[x.id] = x; });
   const onServer = new Set(server.lines.map((l) => l.id));
   const unsent = new Set(st.outbox);
   const extra = st.moves.filter((m) => unsent.has(m.id) && !onServer.has(m.id));
@@ -153,5 +170,5 @@ export function rebuild(st, raw) {
   });
   const known = new Set(st.moves.map((m) => m.id));
   const moves = [...st.moves, ...server.lines.filter((l) => !known.has(l.id))].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
-  return { ...st, items, moves, days: server.days || {}, base: server.quantities.data || {}, as_of: server.server_time, unfolded: server.lines };
+  return { ...st, items, suppliers, moves, days: server.days || {}, base: server.quantities.data || {}, as_of: server.server_time, unfolded: server.lines };
 }

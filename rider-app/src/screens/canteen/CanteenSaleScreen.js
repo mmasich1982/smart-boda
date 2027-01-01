@@ -44,7 +44,7 @@ export default function CanteenSaleScreen({ navigation, tabs = null }) {
 
   const grid = useLoad(async () => {
     if (!c.boot) return null;
-    if (c.online && outletId) { try { return await c.client.get('/grid', { outlet_id: outletId }); } catch { /* the saved copy below */ } }
+    if (c.online && outletId && !c.unsentItems) { try { return await c.client.get('/grid', { outlet_id: outletId }); } catch { /* the saved copy below */ } }
     return localGrid(c.boot);
   }, [c.boot, c.online, outletId]);
   const waiting = useLoad(async () => (c.businessId ? (await offlineSalesFor(c.businessId)).filter((r) => r.status !== 'sent') : []), [c.businessId, busy]);
@@ -72,7 +72,15 @@ export default function CanteenSaleScreen({ navigation, tabs = null }) {
     try {
       await store.checkStockSale(sold);              // nothing is sent or saved when this phone knows there is not enough
       let sent = false;
-      if (c.online) {
+      let itemsThere = true;                        // an item made without internet must reach the server before its sale does
+      if (c.unsentItems) {
+        const newItems = require('../../offline/canteenNewItemsFor').default(c.businessId);
+        if (c.online) await newItems.send().catch(() => {});
+        const unsent = new Set(await newItems.pendingIds());
+        itemsThere = !d.lines.some((l) => unsent.has(l.item_id));
+        if (!itemsThere && d.pm === 'WALLET') { setMsg({ tone: 'red', text: t('sale.wallet_new_item') }); return; }
+      }
+      if (c.online && itemsThere) {
         if (d.pm === 'LIPA_LATER') validateLipa(lipa);
         const body = { client_id: clientId, business_id: c.businessId, outlet_id: outletId, trading_at: new Date().toISOString(), payment_method: d.pm, lines: toSaleLines(d.lines) };
         if (d.student) body.student_id = d.student.id;

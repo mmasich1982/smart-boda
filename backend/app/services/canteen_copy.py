@@ -90,13 +90,16 @@ def stock_items(db: Session, business_id, outlet_ids=None) -> list:
     items = {i.id: i for i in db.query(M.CanteenItem).filter_by(business_id=business_id).all()}
     cats = {c.id: c.name for c in db.query(M.CanteenCategory).filter_by(business_id=business_id).all()}
     units = {u.id: (u.short or u.name or "").strip().lower() for u in db.query(M.CanteenUnit).filter_by(business_id=business_id).all()}
+    supplier = {}
+    for link in db.query(M.CanteenItemSupplier).filter_by(business_id=business_id).order_by(M.CanteenItemSupplier.preferred):
+        supplier[link.item_id] = str(link.supplier_id)                 # the preferred one is read last, so it wins
     out = []
     for p in db.query(M.CanteenItemPrice).filter_by(business_id=business_id).all():
         it, o = items.get(p.item_id), outlets.get(p.outlet_id)
         if not it or not o or not R.audience_ok(it.audience, o.level):
             continue
         out.append({"id": key(o.id, it.id), "outlet_id": str(o.id), "catalogue_id": str(it.id), "name": it.name, "category": cats.get(it.category_id, "Other"),
-                    "kind": "BY_MEASURE" if units.get(it.unit_id) in MEASURES else "GOODS", "price": float(p.selling_price), "active": bool(it.active),
+                    "kind": "BY_MEASURE" if units.get(it.unit_id) in MEASURES else "GOODS", "price": float(p.selling_price), "active": bool(it.active), "supplier_id": supplier.get(it.id),
                     "reorder": float(it.reorder_level) if it.reorder_level else None, "catalogue_expiry": it.expiry_date.isoformat() if it.expiry_date else None,
                     "updated_at": it.updated_at.isoformat() if it.updated_at else None})
     return out

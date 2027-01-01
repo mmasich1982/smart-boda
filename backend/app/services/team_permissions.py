@@ -26,11 +26,9 @@ def permissions_of(bu: BusinessUser, business_type_code, row=None, canteen_row=N
     """The working answer for one person, from rows already loaded."""
     if bu.role == OWNER:
         return {p: True for p in PERMISSIONS}
-    out = {p: (bool(getattr(row, p)) if row else DEFAULTS[p]) for p in PERMISSIONS}
-    if business_type_code == CANTEEN_TYPE:
-        for p, col in CANTEEN_COLUMN.items():
-            out[p] = bool(getattr(canteen_row, col)) if canteen_row else False
-    return out
+    # step 4d: a Sales/Service Person has exactly three roles: Sell (always on), Business Purchases and Business Expenses
+    # (the last two are kept on the person, see business_user). Items, stock and reports are the Owner's alone.
+    return dict(DEFAULTS)
 
 
 def load(db: Session, bu: BusinessUser, business_type_code) -> dict:
@@ -54,7 +52,7 @@ def save(db: Session, biz, bu: BusinessUser, changes: dict, changed_by: str) -> 
         db.add(row)
     now = datetime.now(timezone.utc)
     removed = dict(row.removed_at or {})
-    removed.update({p: now.isoformat() for p, value in changes.items() if current[p] and not value})
+    removed.update({p: now.isoformat() for p, value in changes.items() if current[p] and not value})      # empty now; kept for older rows
     row.removed_at = removed
     canteen = None
     if biz.business_type_code == CANTEEN_TYPE:
@@ -63,6 +61,7 @@ def save(db: Session, biz, bu: BusinessUser, changes: dict, changed_by: str) -> 
             canteen = CanteenUserPerm(business_user_id=bu.id, business_id=biz.id, outlet_ids=[])
             db.add(canteen)
     for p, value in changes.items():
+        value = DEFAULTS[p]                                # nothing here can be switched: Sell stays on, the rest stay off
         if p == "sell" and bool(value) != current["sell"]:
             row.sell_changed_at = now                       # a sale saved offline BEFORE Sell was taken away is still accepted
         setattr(row, p, bool(value))

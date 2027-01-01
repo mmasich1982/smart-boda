@@ -21,7 +21,8 @@ export const firstTab = (profile, hasItems = false) => (saleModeOf(profile) === 
 export const maySell = (p) => !p || p.role === 'OWNER' || !p.permissions || p.permissions.sell !== false;
 
 /** One Team permission: the Owner holds them all. */
-export const mayDo = (p, permission) => !!p && p.active !== false && (p.role === 'OWNER' || !!(p.permissions && p.permissions[permission]));
+// step 4d: a Sales/Service Person has three roles only (Sell, Business Purchases, Business Expenses). Sell is always on; items, stock and reports are the Owner's.
+export const mayDo = (p, permission) => !!p && p.active !== false && (p.role === 'OWNER' || permission === 'sell');
 
 /** Buying prices are for the Owner and for people with a stock permission. */
 export const STOCK_PERMISSIONS = ['receive_stock', 'writeoff', 'count_stock', 'items_prices'];
@@ -29,24 +30,20 @@ export const seesCosts = (p) => STOCK_PERMISSIONS.some((x) => mayDo(p, x));
 
 /** Stock on the phone: every business that sells by item, the school canteen included (its item list is its catalogue, per outlet). */
 export const hasItemList = (p) => !!p && saleModeOf(p) !== 'CALCULATOR';
-export const mayOpenItems = (p) => hasItemList(p) && seesCosts(p);
+/** The Items & Stock tile: the Business Owner only. */
+export const mayOpenItems = (p) => !!p && p.role === 'OWNER' && hasItemList(p);
 
-/** The stock tiles on Home (hidden for Calculator-only businesses; the canteen Home has its own list). */
+/** The other tiles on Home. Shift Close is always there for everyone. With an item list, Suppliers and Reports live inside Items & Stock. */
 export const stockTiles = (p) => {
-  const on = hasItemList(p);
-  return {
-    receive: on && mayDo(p, 'receive_stock'), writeoff: on && mayDo(p, 'writeoff'), suppliers: on && !!(p.role === 'OWNER' || p.can_see_purchases),
-    reorder: on && (mayDo(p, 'receive_stock') || mayDo(p, 'items_prices')), shift: on && mayDo(p, 'sell'), reports: !!p && p.role === 'OWNER',                     // reports are for the Business Owner only, whatever the way of selling
-  };
+  const loose = !!p && p.role === 'OWNER' && !hasItemList(p);
+  return { suppliers: loose, shift: !!p, reports: loose };
 };
 
-/** Who may take stock in (the Stock / Items tab of Purchases). */
-export const mayReceiveStock = (p) => !!p && (p.role === 'OWNER' || !!(p.permissions && p.permissions.receive_stock));
+/** Stock comes in only through Business Purchases. */
+export const mayReceiveStock = (p) => !!p && (p.role === 'OWNER' || !!p.can_see_purchases);
 
 /** The Administrator's choices, in the words used everywhere. */
 export const SALE_MODE_CHOICES = [{ key: 'CALCULATOR', label: 'Calculator' }, { key: 'ITEMS', label: 'Stock / Items' }, { key: 'BOTH', label: 'Both' }];
 
-/** The six Team permissions, in the order the Team screens list them. */
-export const TEAM_PERMISSIONS = [
-  ['sell', 'Sell'], ['receive_stock', 'Receive stock'], ['writeoff', 'Write-off'], ['count_stock', 'Count stock'], ['items_prices', 'Items and prices'],
-];
+/** The three roles, in the order the Team screens list them. Sell cannot be switched off. */
+export const TEAM_ROLES = [['sell', 'Sell'], ['purchases', 'Business Purchases'], ['expenses', 'Business Expenses']];

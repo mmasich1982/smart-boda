@@ -21,7 +21,7 @@ export default function CanteenItemsScreen({ navigation }) {
   const p = Math.min(page, pages);
   return (
     <Screen>
-      <BackLink onPress={() => navigation.navigate('CanteenItemsHub')} label={`← ${t('common.back')}`} />
+      <BackLink onPress={() => navigation.navigate('BusinessItems', { menu: 'items' })} label={`← ${t('common.back')}`} />
       <Title>{t('hub.items')}</Title>
       <Field value={q} onChangeText={(v) => { setQ(v); setPage(1); }} placeholder={t('item.search_ph')} autoCapitalize="none" />
       <Btn label={`＋ ${t('item.add')}`} onPress={() => navigation.navigate('CanteenItemForm', {})} />

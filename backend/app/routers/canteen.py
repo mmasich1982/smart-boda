@@ -171,7 +171,7 @@ def _uid(v):
 
 
 def _sees_costs(s: "Scope") -> bool:
-    """RELEASE 5.5 build 2: buying prices go only to the Owner, the Administrator and a Sales/Service Person who holds a stock permission."""
+    """RELEASE 5.5 build 2: buying prices go only to the Owner and the Administrator."""
     if s.bu is None:
         return True
     return TP.sees_costs(TP.load(s.db, s.bu, s.biz.business_type_code), s.actor.is_owner)

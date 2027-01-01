@@ -20,6 +20,7 @@ import { useBizDraft, useBusinessProfile } from '../../hooks/useBusiness';
 import useShortcuts, { useReportTiles } from '../../hooks/useShortcuts';
 import { kes, defaultDueDate } from '../../utils/businessFormat';
 import BizDateField from './BizDateField';
+import SupplierPicker from './stock/SupplierPicker';
 
 const say = (e) => (e instanceof BusinessRuleError ? e.message : 'We could not save this. Please try again.');
 
@@ -56,7 +57,7 @@ export function RecordPurchaseScreen({ navigation }) {
       <BackLink label="← Purchases" onPress={() => navigation.navigate('BusinessPurchases')} />
       <Title>Record Purchase</Title>
       {bar}
-      <Empty>Receiving stock has not been allowed for you. Please ask the Business Owner.</Empty>
+      <Empty>Business Purchases has not been allowed for you. Please ask the Business Owner.</Empty>
     </Screen>
   );
 }
@@ -64,8 +65,9 @@ export function RecordPurchaseScreen({ navigation }) {
 function CalculatorPurchase({ navigation, bar }) {
   const [total, setTotal] = useState(0), [expr, setExpr] = useState(''), [busy, setBusy] = useState(false);
   const [calcKey, setCalcKey] = useState(0);                                  // a new key starts a fresh calculator
-  const draft = useBizDraft('purchase', { keys: [], pm: 'CASH', name: '', phone: '', due: defaultDueDate() });   // MULTIPLE BUSINESSES: kept with its own business
-  const { keys, pm, name, phone, due } = draft.value;
+  const draft = useBizDraft('purchase', { keys: [], pm: 'CASH', name: '', phone: '', due: defaultDueDate(), supplier: null });   // MULTIPLE BUSINESSES: kept with its own business
+  const { keys, pm, name, phone, due, supplier } = draft.value;
+  const { profile } = useBusinessProfile();
   const upd = (patch) => draft.setValue((d) => ({ ...d, ...patch }));
   const lipa = pm === 'LIPA_LATER';
   const shortcuts = useShortcuts('purchase');
@@ -75,7 +77,7 @@ function CalculatorPurchase({ navigation, bar }) {
     setBusy(true);
     try {
       await store.recordPurchase({ items: [{ label: (expr || '').replace(/ =$/, '').slice(0, 60) || 'Purchase', amount: total }], paymentMethod: pm,
-        supplierName: name, supplierPhone: phone, dueDate: due });
+        supplierName: name, supplierPhone: phone, dueDate: due, supplierId: supplier });
       draft.clear(); setCalcKey((k) => k + 1); setTotal(0); setExpr('');       // calculator, method and supplier boxes cleared
       if (lipa) navigation.navigate('SupplierLipaReport', { back: 'BusinessPurchases' });      // an owed purchase opens the Lipa Later Suppliers Report
       else navigation.navigate('PurchaseHistory');                             // straight to the history (the Fuel Hub pattern)
@@ -88,6 +90,7 @@ function CalculatorPurchase({ navigation, bar }) {
       {bar}
       {draft.ready ? <BizCalculator key={calcKey} onTotal={setTotal} onExpression={setExpr} initialKeys={keys} onKeys={(k) => upd({ keys: k })} /> : null}
       <Card><Row k="PURCHASE AMOUNT" v={kes(total)} bold color={total > 0 ? C.red : C.soft} /></Card>
+      <SupplierPicker profile={profile} value={supplier} onChange={(id, x) => upd({ supplier: id, ...(x ? { name: x.name, phone: x.phone || '' } : {}) })} />
       <Text style={s.label}>Payment method</Text>
       <Tabs tabs={[{ key: 'CASH', label: 'Cash' }, { key: 'MPESA', label: 'M-Pesa' }, { key: 'CARD', label: 'Card' }, { key: 'LIPA_LATER', label: 'Lipa Later' }]} value={pm} onChange={(v) => upd({ pm: v })} />
       {lipa ? (

@@ -9,6 +9,7 @@
 # the quantities held for accepted pre-orders come with the answer.
 import base64
 import binascii
+import uuid
 from datetime import datetime, date, timedelta, timezone
 from typing import List, Optional, Literal
 
@@ -19,8 +20,9 @@ from sqlalchemy.orm import Session
 
 from app.auth import require_admin, get_current_rider
 from app.database import get_db
-from app.models.business import (Business, BusinessStockItem, BusinessStockQuantity, BusinessStockLine, BusinessStockDay, BusinessUserPermission, BusinessStockPhoto)
-from app.routers.business_ops import Ctx, get_ctx, business_header
+from app.models.business import (Business, BusinessStockItem, BusinessStockQuantity, BusinessStockLine, BusinessStockDay, BusinessUserPermission, BusinessStockPhoto,
+                                  BusinessSupplier)
+from app.routers.business_ops import Ctx, get_ctx, business_header, PURCHASE
 from app.services import team_permissions as TP, canteen_copy as CP, canteen_core as K, line_fingerprints as fp
 
 router = APIRouter(prefix="/business/stock", tags=["business-stock"])
@@ -31,11 +33,11 @@ STOCK_ID = Field(min_length=4, max_length=80)          # a canteen stock id is t
 QTY = Field(default=None, ge=-10**12, le=10**12)
 # what a person needs to send each kind of line. OWNER = the Owner only
 NEEDS = {"ITEM_ADDED": ("items_prices",), "ITEM_CHANGED": ("items_prices",), "OPENING": ("receive_stock",), "RECEIVE": ("receive_stock",),
-         "PURCHASE": ("receive_stock",), "SALE": ("sell",), "VOID": ("sell", "receive_stock"), "WRITEOFF": ("writeoff",),
+         "PURCHASE": ("receive_stock",), "SUPPLIER_BUY": ("receive_stock",), "SALE": ("sell",), "VOID": ("sell", "receive_stock"), "WRITEOFF": ("writeoff",),
          "COUNT_REQUEST": ("count_stock",), "COUNT": (), "COUNT_REJECTED": ()}
 DAYS_KEPT, IDS_KEPT, DAYS_SENT = 366, 92, 124        # 124: this month and the 3 before it, as the phone keeps
 MAX_PHOTOS = 2000
-COST_DAY_KEYS = ("sold_cost", "lost_cost")
+COST_DAY_KEYS = ("sold_cost", "lost_cost", "spend", "owed")
 PHOTO_ID = r"^[a-f0-9]{16,64}$"
 
 
@@ -49,13 +51,24 @@ class ItemIn(BaseModel):
     reorder: Optional[float] = Field(default=None, ge=0, le=1_000_000)
     active: bool = True
     photo: Optional[str] = Field(default=None, max_length=64)
+    supplier_id: Optional[str] = Field(default=None, max_length=64)
+    updated_at: datetime
+
+
+class SupplierIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str = ID
+    name: str = Field(min_length=2, max_length=80)
+    phone: Optional[str] = Field(default=None, max_length=20)
+    email: Optional[str] = Field(default=None, max_length=120)
+    active: bool = True
     updated_at: datetime
 
 
 class LineIn(BaseModel):
     model_config = ConfigDict(extra="ignore")
     id: str = ID
-    type: Literal["ITEM_ADDED", "ITEM_CHANGED", "OPENING", "RECEIVE", "PURCHASE", "SALE", "VOID", "WRITEOFF", "COUNT_REQUEST", "COUNT", "COUNT_REJECTED"]
+    type: Literal["ITEM_ADDED", "ITEM_CHANGED", "OPENING", "RECEIVE", "PURCHASE", "SALE", "VOID", "WRITEOFF", "COUNT_REQUEST", "COUNT", "COUNT_REJECTED", "SUPPLIER_BUY"]
     item_id: str = STOCK_ID
     at: datetime
     of_at: Optional[datetime] = None
@@ -69,11 +82,15 @@ class LineIn(BaseModel):
     request_id: Optional[str] = Field(default=None, max_length=64)
     before: Optional[dict] = None
     after: Optional[dict] = None
+    supplier_id: Optional[str] = Field(default=None, max_length=64)         # SUPPLIER_BUY: money of one purchase from a supplier
+    amount: Optional[float] = Field(default=None, ge=-100_000_000, le=100_000_000)
+    method: Optional[str] = Field(default=None, max_length=12)
 
 
 class PushIn(BaseModel):
     items: List[ItemIn] = Field(default_factory=list, max_length=500)
     lines: List[LineIn] = Field(default_factory=list, max_length=500)
+    suppliers: List[SupplierIn] = Field(default_factory=list, max_length=500)
 
 
 class QuantitiesIn(BaseModel):
@@ -117,6 +134,44 @@ def _may(db, c: Ctx, perms, needed, when) -> bool:
     return any(t and _aware(when) < _aware(t) for t in (TP.held_until(row, p) for p in needed))
 
 
+def _suppliers(db, bid, canteen: bool) -> list:
+    if canteen:
+        from app.models import canteen as M
+        return [{"id": str(s.id), "name": s.name, "phone": s.phone, "email": s.email, "active": bool(s.active), "updated_at": None}
+                for s in db.query(M.CanteenSupplier).filter_by(business_id=bid).order_by(M.CanteenSupplier.name)]
+    return [r.data for r in db.query(BusinessSupplier).filter_by(business_id=bid)]
+
+
+def _save_supplier(db, bid, sp: "SupplierIn", canteen: bool) -> bool:
+    """Only the Owner sends these. False = it could not be read."""
+    if not canteen:
+        row = db.query(BusinessSupplier).filter_by(business_id=bid, supplier_id=sp.id).with_for_update().first()
+        if row is None:
+            db.add(BusinessSupplier(business_id=bid, supplier_id=sp.id, data=sp.model_dump(mode="json"), saved_at=_aware(sp.updated_at)))
+        elif _aware(sp.updated_at) >= _aware(row.saved_at):
+            row.data, row.saved_at = sp.model_dump(mode="json"), _aware(sp.updated_at)
+        return True
+    from app.models import canteen as M
+    try:
+        sid = uuid.UUID(sp.id)
+    except ValueError:
+        return False
+    row = db.query(M.CanteenSupplier).filter_by(id=sid).first()
+    if row is not None and str(row.business_id) != str(bid):
+        return False
+    name = " ".join(sp.name.split())
+    taken = {n.lower() for (n,) in db.query(M.CanteenSupplier.name).filter(M.CanteenSupplier.business_id == bid, M.CanteenSupplier.id != sid)}
+    out, k = name, 2
+    while out.lower() in taken:                       # added on another phone under the same name
+        out, k = f"{name[:74]} ({k})", k + 1
+    if row is None:
+        row = M.CanteenSupplier(id=sid, business_id=bid, name=out)
+        db.add(row)
+    row.name, row.phone, row.email, row.active = out, (sp.phone or None) and sp.phone[:15], sp.email or None, sp.active
+    db.flush()
+    return True
+
+
 def _without_cost(d: dict) -> dict:
     return {k: v for k, v in d.items() if k not in ("cost", "avg_cost")}
 
@@ -141,10 +196,10 @@ def get_stock(c: Ctx = Depends(stock_ctx), db: Session = Depends(get_db)):
         days = {d.day.isoformat(): d.data for d in db.query(BusinessStockDay).filter(BusinessStockDay.business_id == bid, BusinessStockDay.day >= since)}
         if not costs:
             days = {day: {i: {k: v for k, v in row.items() if k not in COST_DAY_KEYS} for i, row in items_.items()} for day, items_ in days.items()}
-    extra = {}
+    extra = {"suppliers": _suppliers(db, bid, _is_canteen(c))}
     if _is_canteen(c):
         items = CP.stock_items(db, bid, _canteen_outlets(db, c))
-        extra = {"reserved": CP.reserved(db, bid)}
+        extra["reserved"] = CP.reserved(db, bid)
     else:
         items = [r.data for r in db.query(BusinessStockItem).filter_by(business_id=bid)]
     return {"business_id": str(bid), "server_time": _now().isoformat(), **extra,
@@ -157,7 +212,12 @@ def get_stock(c: Ctx = Depends(stock_ctx), db: Session = Depends(get_db)):
 def push_stock(body: PushIn, c: Ctx = Depends(stock_ctx), db: Session = Depends(get_db)):
     perms, _costs = _perms(db, c)
     bid, who = c.biz.id, {"id": str(c.bu.id), "name": (c.bu.full_name or "")[:80], "role": c.bu.role}
-    out = {"items": [], "lines": [], "rejected": []}
+    out = {"items": [], "lines": [], "suppliers": [], "rejected": []}
+    for sp in body.suppliers:                              # before the items and lines that name them
+        if c.is_owner and _save_supplier(db, bid, sp, _is_canteen(c)):
+            out["suppliers"].append(sp.id)
+        else:
+            out["rejected"].append({"id": sp.id, "reason": "NOT_ALLOWED"})
     for it in body.items:
         if _is_canteen(c):                                          # canteen items are kept in the canteen catalogue
             out["rejected"].append({"id": it.id, "reason": "NOT_ALLOWED"})
@@ -179,7 +239,8 @@ def push_stock(body: PushIn, c: Ctx = Depends(stock_ctx), db: Session = Depends(
         if ln.id in have or fp.contains(seen, ln.id):                       # sent before: counted once
             out["lines"].append(ln.id)
             continue
-        if not _may(db, c, perms, NEEDS[ln.type], ln.at):
+        buying = ln.type in ("PURCHASE", "SUPPLIER_BUY", "VOID") and c.was_allowed_at(PURCHASE, ln.at)        # Business Purchases is how stock comes in
+        if not buying and not _may(db, c, perms, NEEDS[ln.type], ln.at):
             out["rejected"].append({"id": ln.id, "reason": "NOT_ALLOWED"})
             continue
         data = ln.model_dump(mode="json", exclude_none=True, exclude={"before", "after"})
@@ -206,7 +267,7 @@ def put_photo(body: PhotoIn, c: Ctx = Depends(stock_ctx), db: Session = Depends(
     """One small JPEG taken on a phone. Only a person who may change items can add one."""
     perms, _costs = _perms(db, c)
     if not (c.is_owner or perms.get("items_prices")):
-        raise HTTPException(403, {"code": "NOT_ALLOWED", "message": "Items and prices has not been allowed for you."})
+        raise HTTPException(403, {"code": "NOT_ALLOWED", "message": "Only the Business Owner can add item pictures."})
     if _is_canteen(c):
         raise HTTPException(422, {"code": "USE_CATALOGUE", "message": "Canteen pictures are kept with the canteen items."})
     try:
@@ -294,6 +355,10 @@ def admin_stock(business_id: str, db: Session = Depends(get_db)):
         if d.get("active", True):
             items.append({"id": item_id, "name": d.get("name"), "category": d.get("category"), "kind": d.get("kind"), "price": d.get("price"),
                           "reorder": d.get("reorder"), "quantity": None if d.get("kind") == "SERVICE" or not n else n.get("qty_m", 0) / 1000,
-                          "avg_cost": n.get("avg_cost"), "expiry": n.get("expiry") or d.get("catalogue_expiry")})
+                          "avg_cost": n.get("avg_cost"), "expiry": n.get("expiry") or d.get("catalogue_expiry"), "supplier_id": d.get("supplier_id")})
     waiting = db.query(BusinessStockLine).filter_by(business_id=bid, folded=False).count()
-    return {"as_of": q.as_of.isoformat() if q else None, "waiting": waiting, "items": sorted(items, key=lambda x: (x["name"] or "").lower())}
+    # step 4d: the Administrator's phone or computer works out the advice; the server only hands over what it already holds
+    since = date.today() - timedelta(days=DAYS_SENT)
+    days = {d.day.isoformat(): d.data for d in db.query(BusinessStockDay).filter(BusinessStockDay.business_id == bid, BusinessStockDay.day >= since)}
+    return {"as_of": q.as_of.isoformat() if q else None, "waiting": waiting, "items": sorted(items, key=lambda x: (x["name"] or "").lower()),
+            "suppliers": _suppliers(db, bid, biz.business_type_code == "school_canteen"), "days": days}

@@ -8,7 +8,7 @@ import { listBusinesses, updateBusiness, updateBusinessUser } from '../api/busin
 import { useApiResource } from '../hooks/useApiResource';
 import Pagination from '../components/Pagination';
 import TriChoice, { errText } from '../components/TriChoice';
-import { TEAM_PERMISSIONS } from '../components/SaleModeSelect';
+import { TEAM_ROLES } from '../components/SaleModeSelect';
 import StockView from '../components/StockView';
 
 const tick = (ok) => (ok ? '✅ sees it' : '🚫 hidden');
@@ -58,7 +58,7 @@ export default function BusinessTilePermissions() {
                     <tr key={u.id}>
                       <td>{u.full_name}{u.status === 'inactive' ? ' (switched off)' : ''}</td>
                       <td><TriChoice label={`${u.full_name} purchases tile`} value={u.can_see_purchases} onChange={(v) => save(() => updateBusinessUser(b.id, u.id, { can_see_purchases: v }), `${u.full_name}: Purchases tile saved.`)} /></td>
-                      <td>{tick(u.purchases_allowed)}{!u.purchases_allowed && u.role !== 'OWNER' && !u.can_see_costs ? <small> needs a stock permission</small> : null}</td>
+                      <td>{tick(u.purchases_allowed)}</td>
                       <td><TriChoice label={`${u.full_name} expenses tile`} value={u.can_see_expenses} onChange={(v) => save(() => updateBusinessUser(b.id, u.id, { can_see_expenses: v }), `${u.full_name}: Expenses tile saved.`)} /></td>
                       <td>{tick(u.expenses_allowed)}</td>
                     </tr>))}
@@ -66,24 +66,7 @@ export default function BusinessTilePermissions() {
                 </tbody>
               </table>
             </div>
-            {sellers.length > 0 && (
-              <div style={{ overflowX: 'auto', marginTop: 12 }}>
-                <div className="muted" style={{ fontSize: 13 }}>Team permissions. The Owner can set these too, on the Team screen in the app; the latest change wins. Buying prices are shown only to a person with Receive stock, Write-off, Count stock, or Items and prices.</div>
-                <table>
-                  <thead><tr><th>Person</th>{TEAM_PERMISSIONS.map(([key, text]) => <th key={key}>{text}</th>)}</tr></thead>
-                  <tbody>
-                    {sellers.map((u) => (
-                      <tr key={u.id}>
-                        <td>{u.full_name}</td>
-                        {TEAM_PERMISSIONS.map(([key, text]) => (
-                          <td key={key} style={{ textAlign: 'center' }}>
-                            <input type="checkbox" aria-label={`${u.full_name} ${text}`} checked={!!u.permissions?.[key]}
-                              onChange={(e) => save(() => updateBusinessUser(b.id, u.id, { permissions: { [key]: e.target.checked } }), `${u.full_name}: ${text} ${e.target.checked ? 'allowed' : 'switched off'}.`)} />
-                          </td>))}
-                      </tr>))}
-                  </tbody>
-                </table>
-              </div>)}
+            {sellers.length > 0 && <p className="muted" style={{ fontSize: 13 }}>Each Sales/Service Person has three roles only: {TEAM_ROLES.map(([, text]) => text).join(', ')}. <b>Sell</b> is always on. The other two are off until switched on here or by the Owner. Items, prices and stock are for the Owner only.</p>}
             {b.sale_mode && b.sale_mode !== 'CALCULATOR' && <StockView business={b} />}
           </div>);
       })}

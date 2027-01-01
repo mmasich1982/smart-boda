@@ -1,7 +1,7 @@
 // rider-app/src/screens/admin/AdminBusinessScreens.js
 // Manage Businesses: Register a Business, Businesses and Users, Tile Permissions, Business Types, Statement Requests.
 // The same rules and the same server routes as the console pages (admin-console/src/pages/*), laid out for a phone. Every list is paged.
-import { SALE_MODE_CHOICES, TEAM_PERMISSIONS } from '../../utils/saleModes';
+import { SALE_MODE_CHOICES } from '../../utils/saleModes';
 import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, TouchableOpacity } from 'react-native';
 import { AdminScreen, Card, Btn, Badge, Field, Tabs, Hint, Section, StatTile, StatRow, SearchBox, PhoneText, Pager, ListState, Notice, useNotice, useAdminList, useClientList,
@@ -10,6 +10,7 @@ import GpsLocationPicker, { EMPTY_GPS, hasGps } from './GpsLocationPicker';     
 import { formatCoords } from '../../admin/gpsLocation';
 import BusinessPerformancePanel from './BusinessPerformancePanel';
 import AdminStockView from './AdminStockView';
+import AdminItemsSuppliers from './AdminItemsSuppliers';
 import DropdownField from '../../components/DropdownField';
 import { listBusinesses, createBusiness, updateBusiness, removeBusiness, deactivateBusiness, reactivateBusiness, checkBusinessPhone, addBusinessUser, updateBusinessUser,
   removeBusinessUser, deactivateBusinessUser, reactivateBusinessUser, changeBusinessOwner, listBusinessTypes, addBusinessType, updateBusinessType, listStatementRequests, prepareStatement } from '../../admin/adminApi';
@@ -18,6 +19,7 @@ import { confirmAction } from '../../utils/confirmDialog';
 
 const toMenu = (navigation) => ({ back: '← Manage Businesses', onBack: () => navigation.navigate('AdminMenu', { menuKey: 'businesses' }) });
 const ADD = '__add_new__';
+const OFFERING_CHOICES = [{ key: 'BOTH', label: 'Goods and services' }, { key: 'GOODS', label: 'Goods only' }, { key: 'SERVICES', label: 'Services only' }];
 const ask = (title, message, confirmText) => confirmAction({ title, message, confirmText });
 
 /** Business Type: pick from the master list or add a new one on the spot (it is saved to the list for every later registration). */
@@ -65,6 +67,7 @@ export function RegisterBusinessScreen({ navigation }) {
   const [name, setName] = useState('');
   const [type, setType] = useState('');
   const [saleMode, setSaleMode] = useState('');            // RELEASE 5.5 build 2: required
+  const [offering, setOffering] = useState('BOTH');
   const [loc, setLoc] = useState(EMPTY_GPS);
   const [rows, setRows] = useState(() => [newRow()]);
   const [salesPurchases, setSalesPurchases] = useState(false);
@@ -117,7 +120,7 @@ export function RegisterBusinessScreen({ navigation }) {
     setSaving(true);
     try {
       const res = await createBusiness({
-        business_name: name.trim(), business_type_code: type, sale_mode: saleMode,
+        business_name: name.trim(), business_type_code: type, sale_mode: saleMode, offering,
         latitude: loc.latitude, longitude: loc.longitude, location_accuracy_m: loc.source === 'gps' ? loc.accuracy : null, location_source: loc.source,
         sales_can_see_purchases: salesPurchases, sales_can_see_expenses: salesExpenses,
         users: rows.map((r, i) => ({ full_name: r.full_name.trim(), mobile_number: cleanPhone(r.mobile_number),
@@ -126,7 +129,7 @@ export function RegisterBusinessScreen({ navigation }) {
       ok(rows[0] && rows[0].same_owner
         ? `${res.business_name} was registered under the same Owner. ${res.status === 'activated' ? 'The Owner will see it in their app the next time they are online.' : 'They will see both businesses after they set up in the app.'}`
         : `${res.business_name} was registered with ${res.users.length} ${res.users.length === 1 ? 'person' : 'people'}. They can now set up in the app with their own mobile numbers.`);
-      setName(''); setType(''); setSaleMode(''); setLoc(EMPTY_GPS); setRows([newRow()]); setSalesPurchases(false); setSalesExpenses(false); setChecks({}); setErrors({}); asked.current = {};
+      setName(''); setType(''); setSaleMode(''); setOffering('BOTH'); setLoc(EMPTY_GPS); setRows([newRow()]); setSalesPurchases(false); setSalesExpenses(false); setChecks({}); setErrors({}); asked.current = {};
     } catch (err) { fail(errText(err, 'Could not register the business.')); } finally { setSaving(false); }
   }
 
@@ -139,6 +142,8 @@ export function RegisterBusinessScreen({ navigation }) {
         <Text style={s.label}>How are sales and purchases captured? *</Text>
         <Tabs tabs={SALE_MODE_CHOICES} value={saleMode} onChange={setSaleMode} />
         {errors.saleMode ? <Banner tone="red" text={errors.saleMode} /> : null}
+        <Text style={s.label}>What does the business sell?</Text>
+        <Tabs tabs={OFFERING_CHOICES} value={offering} onChange={setOffering} />
         <Section>Business location</Section>
         <GpsLocationPicker value={loc} error={errors.location} onChange={setLoc} />
         <Hint>Number of users: {rows.length} (there is no limit)</Hint>
@@ -194,7 +199,7 @@ export function BusinessesListScreen({ navigation }) {
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('');
   const [open, setOpen] = useState(null);
-  const [tab, setTab] = useState({});               // per business: 'people' (default) | 'performance'
+  const [tab, setTab] = useState({});               // per business: 'people' (default) | 'performance' | 'items'
   const [panel, setPanel] = useState(null);          // { kind: 'rename'|'place'|'add'|'edit', bid, ...fields }
   const { notice, ok, fail, clear } = useNotice();
   const list = useAdminList((page, size) => listBusinesses({ q: q || undefined, status: status || undefined, page, page_size: size }), [q, status]);
@@ -232,12 +237,12 @@ export function BusinessesListScreen({ navigation }) {
 
             {isOpen ? (
               <View style={{ marginTop: 8 }}>
-                <Tabs value={tab[b.id] || 'people'} onChange={(k) => setTab({ ...tab, [b.id]: k })} tabs={[{ key: 'people', label: 'People and actions' }, { key: 'performance', label: 'Business Performance' }]} />
-                {(tab[b.id] || 'people') === 'performance' ? <BusinessPerformancePanel businessId={b.id} /> : (
+                <Tabs value={tab[b.id] || 'people'} onChange={(k) => setTab({ ...tab, [b.id]: k })} tabs={[{ key: 'people', label: 'People and actions' }, { key: 'performance', label: 'Business Performance' }, { key: 'items', label: 'Items and Suppliers' }]} />
+                {tab[b.id] === 'items' ? <AdminItemsSuppliers business={b} /> : tab[b.id] === 'performance' ? <BusinessPerformancePanel businessId={b.id} /> : (
               <View>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                   <Btn label="Rename" kind="ghost" small onPress={() => setPanel({ kind: 'rename', bid: b.id, name: b.business_name })} />
-                  <Btn label="Type and location" kind="ghost" small onPress={() => setPanel({ kind: 'place', bid: b.id, sale_mode: b.sale_mode || 'CALCULATOR', business_type_code: b.business_type_code || '', gps: b.has_gps ? { latitude: b.latitude, longitude: b.longitude, accuracy: b.location_accuracy_m, source: b.location_source } : EMPTY_GPS })} />
+                  <Btn label="Type and location" kind="ghost" small onPress={() => setPanel({ kind: 'place', bid: b.id, sale_mode: b.sale_mode || 'CALCULATOR', offering: b.offering || 'BOTH', business_type_code: b.business_type_code || '', gps: b.has_gps ? { latitude: b.latitude, longitude: b.longitude, accuracy: b.location_accuracy_m, source: b.location_source } : EMPTY_GPS })} />
                   <Btn label="＋ Add person" kind="ghost" small disabled={b.status === 'inactive'} onPress={() => setPanel({ kind: 'add', bid: b.id, full_name: '', mobile_number: '', can_see_purchases: null, can_see_expenses: null })} />
                   {b.status === 'inactive'
                     ? <Btn label="Switch business on" kind="ghost" small onPress={() => run(() => reactivateBusiness(b.id), `${b.business_name} is switched on again.`)} />
@@ -260,10 +265,12 @@ export function BusinessesListScreen({ navigation }) {
                     <BusinessTypePicker value={mine.business_type_code} onChange={(c) => setPanel({ ...mine, business_type_code: c })} />
                     <Text style={s.label}>Sale mode</Text>
                     <Tabs tabs={SALE_MODE_CHOICES} value={mine.sale_mode} onChange={(m) => setPanel({ ...mine, sale_mode: m })} />
+                    <Text style={s.label}>What does the business sell?</Text>
+                    <Tabs tabs={OFFERING_CHOICES} value={mine.offering} onChange={(o) => setPanel({ ...mine, offering: o })} />
                     <GpsLocationPicker value={mine.gps} auto={false} onChange={(g) => setPanel({ ...mine, gps: g })} />
                     <View style={{ flexDirection: 'row', gap: 8 }}>
                       <Btn label="Save" small disabled={!mine.business_type_code || !hasGps(mine.gps)}
-                        onPress={() => run(() => updateBusiness(b.id, { sale_mode: mine.sale_mode, business_type_code: mine.business_type_code, latitude: mine.gps.latitude, longitude: mine.gps.longitude, location_accuracy_m: mine.gps.source === 'gps' ? mine.gps.accuracy : null, location_source: mine.gps.source }), 'Business type and location saved.', () => setPanel(null))} />
+                        onPress={() => run(() => updateBusiness(b.id, { sale_mode: mine.sale_mode, offering: mine.offering, business_type_code: mine.business_type_code, latitude: mine.gps.latitude, longitude: mine.gps.longitude, location_accuracy_m: mine.gps.source === 'gps' ? mine.gps.accuracy : null, location_source: mine.gps.source }), 'Business type and location saved.', () => setPanel(null))} />
                       <Btn label="Cancel" kind="ghost" small onPress={() => setPanel(null)} />
                     </View>
                   </View>
@@ -274,9 +281,9 @@ export function BusinessesListScreen({ navigation }) {
                     <Section>Add a Sales/Service Person</Section>
                     <Field label="Full name *" value={mine.full_name} onChangeText={(t) => setPanel({ ...mine, full_name: t })} />
                     <Field label="Mobile phone number *" value={mine.mobile_number} placeholder="0712345678" keyboardType="phone-pad" onChangeText={(t) => setPanel({ ...mine, mobile_number: t })} />
-                    <Text style={s.label}>Purchases tile</Text>
+                    <Text style={s.label}>Business Purchases</Text>
                     <Choice value={mine.can_see_purchases} onChange={(v) => setPanel({ ...mine, can_see_purchases: v })} />
-                    <Text style={s.label}>Expenses tile</Text>
+                    <Text style={s.label}>Business Expenses</Text>
                     <Choice value={mine.can_see_expenses} onChange={(v) => setPanel({ ...mine, can_see_expenses: v })} />
                     <View style={{ flexDirection: 'row', gap: 8 }}>
                       <Btn label="Add person" small disabled={!isPhone(mine.mobile_number) || mine.full_name.trim().length < 2}
@@ -347,6 +354,7 @@ export function TilePermissionsScreen({ navigation }) {
           <Card key={b.id}>
             <Text style={{ fontSize: 16, fontWeight: '800', color: C.ink }}>{b.business_name}</Text>
             <Hint>{owner ? `${owner.full_name} (Owner) always sees both tiles.` : ''}</Hint>
+            <Hint>Sales/Service Persons always have Sell. Items, prices and stock are for the Owner only.</Hint>
             <Text style={[s.label, { marginTop: 8 }]}>Sales/Service Persons see Business Purchases</Text>
             <Choice tri={false} value={!!b.sales_can_see_purchases} onChange={(v) => save(() => updateBusiness(b.id, { sales_can_see_purchases: v }), `Purchases default for ${b.business_name} saved.`)} />
             <Text style={s.label}>Sales/Service Persons see Business Expenses</Text>
@@ -354,18 +362,10 @@ export function TilePermissionsScreen({ navigation }) {
             {sellers.map((u) => (
               <View key={u.id} style={{ borderTopWidth: 1, borderTopColor: C.line, paddingTop: 8, marginTop: 8 }}>
                 <Text style={{ fontWeight: '700', color: C.ink }}>{u.full_name}{u.status === 'inactive' ? ' (switched off)' : ''}</Text>
-                <Text style={s.label}>Purchases tile — now {u.purchases_allowed ? '✅ sees it' : '🚫 hidden'}{!u.purchases_allowed && !u.can_see_costs ? ' (needs a stock permission)' : ''}</Text>
+                <Text style={s.label}>Purchases tile — now {u.purchases_allowed ? '✅ sees it' : '🚫 hidden'}</Text>
                 <Choice value={u.can_see_purchases} onChange={(v) => save(() => updateBusinessUser(b.id, u.id, { can_see_purchases: v }), `${u.full_name}: Purchases tile saved.`)} />
                 <Text style={s.label}>Expenses tile — now {u.expenses_allowed ? '✅ sees it' : '🚫 hidden'}</Text>
                 <Choice value={u.can_see_expenses} onChange={(v) => save(() => updateBusinessUser(b.id, u.id, { can_see_expenses: v }), `${u.full_name}: Expenses tile saved.`)} />
-                <Text style={s.label}>Team permissions (the Owner can set these too; the latest change wins)</Text>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                  {TEAM_PERMISSIONS.map(([key, label]) => {
-                    const on = !!(u.permissions && u.permissions[key]);
-                    return <Btn key={key} small kind={on ? 'primary' : 'ghost'} label={`${on ? '✓ ' : ''}${label}`}
-                      onPress={() => save(() => updateBusinessUser(b.id, u.id, { permissions: { [key]: !on } }), `${u.full_name}: ${label} ${on ? 'switched off' : 'allowed'}.`)} />;
-                  })}
-                </View>
               </View>
             ))}
             {!sellers.length ? <Hint>No Sales/Service Persons in this business yet.</Hint> : null}

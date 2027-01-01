@@ -111,11 +111,8 @@ export default function BusinessHomeScreen({ navigation }) {
       ) : null}
 
       <View style={tileGrid}>
-        {tiles.items ? <Tile icon="📦" label="Items & Stock" onPress={() => go('BusinessItems', { purpose: undefined })} /> : null}
-        {tiles.receive ? <Tile icon="📥" label="Receive Stock" onPress={() => go('BusinessItems', { purpose: 'receive' })} /> : null}
-        {tiles.writeoff ? <Tile icon="🗑️" label="Write-off" onPress={() => go('BusinessItems', { purpose: 'writeoff' })} /> : null}
-        {tiles.suppliers ? <Tile icon="🚚" label="Suppliers" onPress={() => go('SupplierLipaReport')} /> : null}
-        {tiles.reorder ? <Tile icon="📝" label="Suggested order" onPress={() => go('SuggestedOrder')} /> : null}
+        {tiles.items ? <Tile icon="📦" label="Items & Stock" onPress={() => go('BusinessItems', { menu: 'items' })} /> : null}
+        {tiles.suppliers ? <Tile icon="🚚" label="Suppliers" onPress={() => go('Suppliers')} /> : null}
         {tiles.shift ? <Tile icon="🕒" label="Shift Close" onPress={() => go('ShiftClose')} /> : null}
         {tiles.reports ? <Tile icon="📊" label="Reports" onPress={() => go('Reports')} /> : null}
         {tiles.purchases ? <Tile icon="🛒" label="Business Purchases" onPress={() => go('BusinessPurchases')} /> : null}

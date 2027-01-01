@@ -3,6 +3,7 @@
 import indexedDbAdapter from './adapters/indexedDbAdapter';
 import { makeStaffClient, absoluteUrl } from './canteenClient';
 import { createCanteenPictures } from './canteenPictures';
+import canteenNewItemsFor from './canteenNewItemsFor';
 
 const made = new Map();
 const kv = { get: (k) => indexedDbAdapter.kvGet(k), set: (k, v) => indexedDbAdapter.kvSet(k, v) };
@@ -18,7 +19,7 @@ export default function canteenPicturesFor(businessId) {
   const id = String(businessId).toLowerCase();
   if (!made.has(id)) {
     const client = makeStaffClient(id);
-    made.set(id, createCanteenPictures({ kv, businessId: id, post: (p, b) => client.post(p, b), del: (p, b) => client.del(p, b), download }));
+    made.set(id, createCanteenPictures({ kv, businessId: id, post: (p, b) => client.post(p, b), del: (p, b) => client.del(p, b), download, notYet: () => canteenNewItemsFor(id).pendingIds() }));
   }
   return made.get(id);
 }
