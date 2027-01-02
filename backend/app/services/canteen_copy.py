@@ -101,5 +101,5 @@ def stock_items(db: Session, business_id, outlet_ids=None) -> list:
         out.append({"id": key(o.id, it.id), "outlet_id": str(o.id), "catalogue_id": str(it.id), "name": it.name, "category": cats.get(it.category_id, "Other"),
                     "kind": "BY_MEASURE" if units.get(it.unit_id) in MEASURES else "GOODS", "price": float(p.selling_price), "active": bool(it.active), "supplier_id": supplier.get(it.id),
                     "reorder": float(it.reorder_level) if it.reorder_level else None, "catalogue_expiry": it.expiry_date.isoformat() if it.expiry_date else None,
-                    "updated_at": it.updated_at.isoformat() if it.updated_at else None})
+                    "created_by": it.created_by, "updated_at": it.updated_at.isoformat() if it.updated_at else None})
     return out

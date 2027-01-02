@@ -27,7 +27,8 @@ export function withNewItems(boot, entries, outlet) {
   return extra.length ? { ...boot, items: [...(boot.items || []), ...extra] } : boot;
 }
 
-export function createCanteenNewItems({ kv, businessId, post }) {
+export function createCanteenNewItems({ kv, businessId, post, who }) {
+  const me = async () => { try { return who ? await who() : null; } catch { return null; } };     // the signed-in person's membership id
   const bid = String(businessId).toLowerCase();
   const KEY = `canteen_new_items_v1:${bid}`;
   const read = async () => { try { const v = await kv.get(KEY); return v ? (typeof v === 'string' ? JSON.parse(v) : v) : []; } catch { return []; } };
@@ -39,8 +40,10 @@ export function createCanteenNewItems({ kv, businessId, post }) {
   /** Keep a new item, or the changes to one not yet sent (same id). */
   const save = (id, body) => inTurn(async () => {
     const list = await read();
-    const entry = { id, body, state: 'waiting', error: null, stamp: stamp() };
     const i = list.findIndex((e) => e.id === id);
+    const by = (i >= 0 && list[i].by) || await me();
+    const made_at = (i >= 0 && list[i].made_at) || (by ? new Date().toISOString() : undefined);     // so that work made before a permission was removed is still accepted
+    const entry = { id, body, state: 'waiting', error: null, stamp: stamp(), ...(by ? { by, made_at } : {}) };
     if (i < 0) list.push(entry); else list[i] = entry;
     await write(list);
     changed();
@@ -65,10 +68,11 @@ export function createCanteenNewItems({ kv, businessId, post }) {
       let sent = 0;
       for (const entry of await read()) {
         if (entry.state !== 'waiting') continue;
+        if (entry.by && who && entry.by !== await me()) continue;                  // on a shared phone it waits for the person who made it
         let result = { state: 'sent', error: null };
         let name = null;
         try {
-          const res = await post('/items', { ...entry.body, id: entry.id });
+          const res = await post('/items', { ...entry.body, id: entry.id, ...(entry.made_at ? { made_at: entry.made_at } : {}) });
           name = res && res.name;
         } catch (e) {
           if (!FINAL.includes(statusOf(e))) break;                                   // try again later

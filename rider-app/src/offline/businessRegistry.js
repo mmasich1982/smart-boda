@@ -82,14 +82,15 @@ export function createBusinessRegistry({ kv, makeStore, now = () => Date.now() }
     return pick.business_id;
   }
 
-  /** The person chose a business. Starts a new business session; everything still loading for the old one is now stale. */
-  async function switchTo(id) {
+  /** The person chose a business. Starts a new business session; everything still loading for the old one is now stale.
+   *  `route` (optional) is the screen the new session opens on, so a switch made on New Sale stays on New Sale. */
+  async function switchTo(id, { route } = {}) {
     const mine = await getMine();
     const b = mine.find((x) => x.business_id === norm(id));
     if (!b) rule('NOT_YOUR_BUSINESS', 'This business is not on your account.');
     if (b.active === false) rule('ACCOUNT_INACTIVE', 'This business has been switched off by the Administrator.');
     await write(ACTIVE_KEY, b.business_id);
-    session = { id: b.business_id, epoch: session.epoch + 1 };
+    session = { id: b.business_id, epoch: session.epoch + 1, ...(route ? { route } : {}) };
     emit();
     return { ...session };
   }

@@ -7,7 +7,7 @@ import csv
 import io
 import re
 import uuid
-from datetime import date, timedelta
+from datetime import datetime, date, timedelta
 from decimal import Decimal
 
 from sqlalchemy import func
@@ -75,10 +75,19 @@ def _may_items(actor: K.Actor):
         raise K.CanteenError("OWNER_ONLY", "Only the Business Owner can change this.", 403)
 
 
-def save_simple(db: Session, business_id, what, body: dict, actor: K.Actor, obj_id=None):
-    if what == "suppliers" and not actor.is_owner:          # the Administrator sees suppliers but does not create or change them
-        raise K.CanteenError("OWNER_ONLY", "Only the Business Owner can add or change suppliers.", 403)
+def _may_item(actor: K.Actor, item):
+    """This one item: whoever may change items, or the Sales/Service Person who added it and may still add items."""
+    if item is not None and actor.add_item and item.created_by == actor.id:
+        return
     _may_items(actor)
+
+
+def save_simple(db: Session, business_id, what, body: dict, actor: K.Actor, obj_id=None):
+    if what == "suppliers":          # the Administrator sees suppliers but does not create or change them
+        if not actor.is_owner and not (actor.add_supplier and not obj_id):
+            raise K.CanteenError("OWNER_ONLY", "Only the Business Owner can add or change suppliers.", 403)
+    else:
+        _may_items(actor)
     model, fields = SIMPLE[what]
     o = db.query(model).filter_by(id=obj_id, business_id=business_id).first() if obj_id else None
     if obj_id and not o:
@@ -108,7 +117,7 @@ def save_simple(db: Session, business_id, what, body: dict, actor: K.Actor, obj_
 def item_dict(it: M.CanteenItem, price=None, qty=None, has_image=False, supplier_prices=None, prices=None, fingerprint=None):
     d = {"id": str(it.id), "name": it.name, "sku": it.sku, "category_id": str(it.category_id) if it.category_id else None, "unit_id": str(it.unit_id) if it.unit_id else None, "family": it.family,
          "audience": it.audience, "active": it.active, "reorder_level": float(it.reorder_level), "reorder_qty": float(it.reorder_qty), "expiry_date": it.expiry_date.isoformat() if it.expiry_date else None,
-         "pinned_outlets": it.pinned_outlets or [], "note": it.note, "has_image": bool(has_image or fingerprint),
+         "pinned_outlets": it.pinned_outlets or [], "note": it.note, "created_by": it.created_by, "has_image": bool(has_image or fingerprint),
          "picture_url": CAT.picture_url(fingerprint), "picture_version": fingerprint[:12] if fingerprint else None}
     if qty is not None:
         d["stock_state"] = R.stock_state(qty, it.reorder_level)
@@ -127,7 +136,14 @@ ITEM_FIELDS = ("sku", "category_id", "unit_id", "family", "audience", "reorder_l
 
 
 def save_item(db: Session, business_id, body: dict, actor: K.Actor, item_id=None):
-    _may_items(actor)
+    # a new item made on the phone before "Add item" was switched off still arrives: its stock and sales wait for it
+    if not actor.add_item and not item_id and body.get("id") and body.get("made_at") and actor.had_add_item:
+        try:
+            actor.add_item = actor.had_add_item(datetime.fromisoformat(str(body["made_at"]).replace("Z", "+00:00")))
+        except ValueError:
+            pass
+    if not actor.add_item:
+        _may_items(actor)
     it = db.query(M.CanteenItem).filter_by(id=item_id, business_id=business_id).first() if item_id else None
     if item_id and not it:
         raise K.CanteenError("NOT_FOUND", "Item not found.", 404)
@@ -143,6 +159,11 @@ def save_item(db: Session, business_id, body: dict, actor: K.Actor, item_id=None
         if it and str(it.business_id) != str(business_id):
             raise K.CanteenError("DUPLICATE", "This item could not be saved.", 409)
         item_id = new_id if it else None
+    if it:
+        _may_item(actor, it)
+    staff = not actor.is_owner_or_admin and not actor.items_prices
+    if staff and it:
+        body.pop("active", None)                                 # removing an item stays with the Owner
     if body.get("audience") in (None, "", "ALL"):              # the phone's "All"
         body.pop("audience", None) if it else body.update(audience="BOTH")
     for f in ("reorder_level", "reorder_qty"):                 # left blank = none
@@ -158,6 +179,8 @@ def save_item(db: Session, business_id, body: dict, actor: K.Actor, item_id=None
         it = M.CanteenItem(business_id=business_id, name=_name(body.get("name")), audience=body.get("audience") or "BOTH", reorder_level=0, reorder_qty=0, active=True, pinned_outlets=[])
         if new_id:
             it.id = new_id
+        if actor.type == "USER":
+            it.created_by = actor.id
         db.add(it)
     elif body.get("name"):
         it.name = _name(body["name"])
@@ -206,10 +229,12 @@ def _free_name(db: Session, business_id, name: str, item_id) -> str:
 
 def set_prices(db: Session, business_id, item_id, body: dict, actor: K.Actor):
     """body: prices [{outlet_id, selling_price}], supplier_prices [{supplier_id, buy_price, preferred}]. Price list is per outlet; the buying price is per item and supplier."""
-    _may_items(actor)
     it = db.query(M.CanteenItem).filter_by(id=item_id, business_id=business_id).first()
+    _may_item(actor, it)
     if not it:
         raise K.CanteenError("NOT_FOUND", "Item not found.", 404)
+    if body.get("supplier_prices") and not (actor.is_owner_or_admin or actor.items_prices or actor.buying_prices):
+        raise K.CanteenError("OWNER_ONLY", "Only the Business Owner can change buying prices.", 403)
     for p in body.get("prices") or []:
         K.outlet_of(db, business_id, p["outlet_id"], actor.perm, need_active=False)          # a staff member prices only their own outlets
         if p.get("selling_price") is None or Decimal(str(p["selling_price"])) < 0:
@@ -271,12 +296,15 @@ def list_items(db: Session, business_id, outlet=None):
 
 def set_image(db: Session, business_id, item_id, segment, data: bytes, actor: K.Actor, camera: bool = False):
     """RELEASE 5.5: ONE picture per product. `segment` is still accepted (5.0 phones send it) and ignored. Returns the new picture's public address as well, so the screen can show it at once."""
-    _may_items(actor)
+    it = db.query(M.CanteenItem).filter_by(id=item_id, business_id=business_id).first()
+    # the first picture of an item they added still arrives after "Add item" was switched off
+    if not (it and actor.ever_add_item and it.created_by == actor.id and not CAT.fingerprint_for_item(db, it.id)):
+        _may_item(actor, it)
     return CAT.set_business_item_picture(db, business_id, item_id, data, actor, camera)
 
 
 def remove_image(db: Session, business_id, item_id, segment, actor: K.Actor):
-    _may_items(actor)
+    _may_item(actor, db.query(M.CanteenItem).filter_by(id=item_id, business_id=business_id).first())
     return CAT.remove_business_item_picture(db, business_id, item_id, actor)
 
 

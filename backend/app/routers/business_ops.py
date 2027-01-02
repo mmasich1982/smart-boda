@@ -289,7 +289,8 @@ def _profile(db, c) -> dict:
             "business_type_name": bt.display_name if bt else None,
             "active": c.bu.status == REGISTERED and c.biz.status != INACTIVE,
             "can_see_purchases": c.can(PURCHASE), "can_see_expenses": c.can(EXPENSE),
-            "sale_mode": c.biz.sale_mode, "offering": c.biz.offering, "permissions": (perms := TP.load(db, c.bu, c.biz.business_type_code)), "can_see_costs": TP.sees_costs(perms, c.is_owner),
+            "sale_mode": c.biz.sale_mode, "offering": c.biz.offering, "permissions": (perms := TP.load(db, c.bu, c.biz.business_type_code)), "stock_access": (access := TP.access_of(c.bu)),
+            "can_see_costs": TP.sees_costs(perms, c.is_owner) or access["buying_prices"],
             "correction_window_hours": npf.CORRECTION_WINDOW_HOURS, "server_time": _iso(_now())}
 
 
@@ -370,11 +371,20 @@ def _save(db, *rows):
 
 # ------------------------------------------------------------------------------------------------ Team (RELEASE 5.5 build 2)
 class TeamPermsIn(BaseModel):
-    """Only the roles being changed are sent. There are three: Sell (always on), Business Purchases and Business Expenses."""
+    """Only the switches being changed are sent: Sell (always on), Business Purchases, Business Expenses, and the Items and Stock switches."""
     model_config = ConfigDict(extra="forbid")
     sell: Optional[Literal[True]] = None
     purchases: Optional[bool] = None
     expenses: Optional[bool] = None
+    items_stock: Optional[bool] = None
+    items: Optional[bool] = None
+    add_item: Optional[bool] = None
+    add_supplier: Optional[bool] = None
+    stock_count: Optional[bool] = None
+    write_off: Optional[bool] = None
+    suggested_order: Optional[bool] = None
+    suppliers: Optional[bool] = None
+    buying_prices: Optional[bool] = None
 
     def changes(self) -> dict:
         return {k: v for k, v in self.model_dump(exclude_unset=True).items() if v is not None}
@@ -382,7 +392,7 @@ class TeamPermsIn(BaseModel):
 
 def _member_row(db, c: Ctx, u: BusinessUser) -> dict:
     theirs = Ctx(u, c.biz)
-    return {"business_user_id": str(u.id), "full_name": u.full_name, "status": u.status, "permissions": {"sell": True, "purchases": theirs.can(PURCHASE), "expenses": theirs.can(EXPENSE)}}
+    return {"business_user_id": str(u.id), "full_name": u.full_name, "status": u.status, "permissions": {"sell": True, "purchases": theirs.can(PURCHASE), "expenses": theirs.can(EXPENSE)}, "stock_access": TP.access_stored(u)}
 
 
 @router.get("/team")
@@ -406,6 +416,10 @@ def team_update(business_user_id: uuid.UUID, body: TeamPermsIn, rider=Depends(ge
         if role in changes:
             setattr(u, column, changes[role])
             changed = True
+    if set(changes) & set(TP.ACCESS):
+        TP.set_access(u, changes)
+        if not changed:
+            db.commit()
     if changed:
         u.perm_changed_at = _now()                       # work saved offline before a role was taken away is still accepted
         db.commit()

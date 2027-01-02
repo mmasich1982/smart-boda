@@ -41,7 +41,7 @@ def admin_number_message(adm, what: str) -> str:
     return f"This number belongs to an Administrator ({(adm.name or '').strip() or 'no name'}), so it cannot {what}."
 
 
-def find_phone_conflict(db: Session, phone, allow_owner_reuse: bool = False):
+def find_phone_conflict(db: Session, phone, allow_owner_reuse: bool = False, allow_staff_reuse: bool = False):
     """None when the number exists NOWHERE in Smart Boda; otherwise {"where": code, "message": text for the Administrator}.
     Looks at: the rider table, the Administrators (admin_user), earlier pre-registrations, group members (ANY status), group Treasurer phones (ANY status),
     business users (Smart Bizna, ANY status) and PIN-recovery requests. A rider's customers (Lipa Later) are third parties, not riders, so they are not checked."""
@@ -50,8 +50,10 @@ def find_phone_conflict(db: Session, phone, allow_owner_reuse: bool = False):
         return None
     # MULTIPLE BUSINESSES: when the Administrator is adding another business for an EXISTING Business Owner, that Owner's own number (their
     # business_user rows, all OWNER, and the rider account linked to them) is not a clash. Staff numbers, riders and everything else still are.
-    own = db.query(BusinessUser).filter(BusinessUser.phone_key == k).all() if allow_owner_reuse else []
-    reuse = bool(own) and all(o.role == "OWNER" for o in own)
+    # STAFF IN SEVERAL BUSINESSES: likewise for a Sales/Service Person being added to another business of the same Owner (the caller checks the Owner).
+    own = db.query(BusinessUser).filter(BusinessUser.phone_key == k).all() if (allow_owner_reuse or allow_staff_reuse) else []
+    wanted = "OWNER" if allow_owner_reuse else "SALES_PERSON"
+    reuse = bool(own) and all(o.role == wanted for o in own)
     r = db.query(Rider).filter(rider_mobile_key() == k).first()
     if r and reuse and any(o.rider_id == r.id for o in own):
         r = None

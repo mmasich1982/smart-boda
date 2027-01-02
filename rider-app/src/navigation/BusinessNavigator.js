@@ -60,7 +60,7 @@ export const BUSINESS_ROUTES = {
   BusinessTeam: TeamScreen,
   SuggestedOrder: SuggestedOrderScreen, ShiftClose: ShiftCloseScreen, Reports: ReportsScreen, Suppliers: SuppliersPanel,
   BusinessItems: ItemsScreen, ItemForm: ItemFormScreen, StarterItems: StarterItemsScreen,       // RELEASE 5.5 build 2
-  BusinessSwitcher: BusinessSwitcherScreen, AllBusinesses: AllBusinessesScreen,          // MULTIPLE BUSINESSES (Owner only, guarded)
+  BusinessSwitcher: BusinessSwitcherScreen, AllBusinesses: AllBusinessesScreen,          // MULTIPLE BUSINESSES (All my businesses: Owner only, guarded)
 };
 
 // built once (a new component type on every render would remount the screens)
@@ -77,7 +77,7 @@ export default function BusinessNavigator() {
     return startMidnightCloser(run);
   }, []);
   return (
-    <Stack.Navigator key={`${session.id || 'none'}:${session.epoch}`} initialRouteName="BusinessHome" screenOptions={{ headerShown: false, animation: 'fade' }}>
+    <Stack.Navigator key={`${session.id || 'none'}:${session.epoch}`} initialRouteName={session.route || 'BusinessHome'} screenOptions={{ headerShown: false, animation: 'fade' }}>
       {Object.keys(BUSINESS_ROUTES).map((name) => <Stack.Screen key={name} name={name} component={GUARDED[name]} />)}
       {canteenScreens(Stack)}
       {chamaScreens(Stack)}

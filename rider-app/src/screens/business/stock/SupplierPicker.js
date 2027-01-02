@@ -1,10 +1,11 @@
 // rider-app/src/screens/business/stock/SupplierPicker.js
-// SMART BIZNA RELEASE 5.5 build 2 step 4d: an OPTIONAL supplier, found by typing its name. The Business Owner can add a new one here without leaving the screen.
+// SMART BIZNA RELEASE 5.5 build 2 step 4d: an OPTIONAL supplier, found by typing its name. The Business Owner, or a person allowed to add suppliers, can add a new one here.
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity } from 'react-native';
 import { Card, Field, Btn, Hint, Banner, s, C } from '../BizUI';
 import store, { BusinessRuleError } from '../../../offline/businessRepository';
 import { useBizData } from '../../../hooks/useBusiness';
+import { hasAccess } from '../../../utils/saleModes';
 
 const SHOWN = 6;
 
@@ -12,7 +13,7 @@ const SHOWN = 6;
 export default function SupplierPicker({ profile, value, onChange }) {
   const { data, reload } = useBizData(() => store.listSuppliers(), [profile && profile.business_id], { pollMs: 0 });
   const [open, setOpen] = useState(false), [q, setQ] = useState(''), [adding, setAdding] = useState(null), [error, setError] = useState(null), [busy, setBusy] = useState(false);
-  const owner = !!profile && profile.role === 'OWNER';
+  const mayAdd = hasAccess(profile, 'add_supplier');
   const list = data || [];
   const chosen = list.find((x) => x.id === value) || null;
   const found = list.filter((x) => x.name.toLowerCase().includes(q.trim().toLowerCase()));
@@ -48,7 +49,7 @@ export default function SupplierPicker({ profile, value, onChange }) {
               {found.slice(0, SHOWN).map((x) => <Option key={x.id} label={x.name} sub={x.phone} onPress={() => pick(x)} />)}
               {found.length > SHOWN ? <Hint>Type more of the name to see the other {found.length - SHOWN}.</Hint> : null}
               {!found.length ? <Hint>{list.length ? 'No supplier matches.' : 'No suppliers yet.'}</Hint> : null}
-              {owner ? <Btn label="＋ Add new supplier" kind="ghost" small onPress={() => setAdding({ name: q.trim(), phone: '', email: '' })} style={{ marginTop: 8 }} /> : null}
+              {mayAdd ? <Btn label="＋ Add new supplier" kind="ghost" small onPress={() => setAdding({ name: q.trim(), phone: '', email: '' })} style={{ marginTop: 8 }} /> : null}
             </View>
           )}
         </Card>

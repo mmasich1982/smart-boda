@@ -21,17 +21,29 @@ export const firstTab = (profile, hasItems = false) => (saleModeOf(profile) === 
 export const maySell = (p) => !p || p.role === 'OWNER' || !p.permissions || p.permissions.sell !== false;
 
 /** One Team permission: the Owner holds them all. */
-// step 4d: a Sales/Service Person has three roles only (Sell, Business Purchases, Business Expenses). Sell is always on; items, stock and reports are the Owner's.
+// A Sales/Service Person's roles are Sell (always on), Business Purchases and Business Expenses; Items and Stock has its own switches below. Reports are the Owner's.
 export const mayDo = (p, permission) => !!p && p.active !== false && (p.role === 'OWNER' || permission === 'sell');
 
-/** Buying prices are for the Owner and for people with a stock permission. */
-export const STOCK_PERMISSIONS = ['receive_stock', 'writeoff', 'count_stock', 'items_prices'];
-export const seesCosts = (p) => STOCK_PERMISSIONS.some((x) => mayDo(p, x));
+// ITEMS AND STOCK for a Sales/Service Person: each switch is off until the Owner or the Administrator turns it on, per business. The menus need the
+// main switch too; "Add new supplier" and "See buying prices" stand on their own. The server sends what really applies; the Owner has everything.
+export const STOCK_MENU_CHOICES = [['items', 'Item'], ['add_item', 'Add item'], ['stock_count', 'Stock count'], ['write_off', 'Write-off'], ['suggested_order', 'Suggested order'], ['suppliers', 'Suppliers']];
+export const EXTRA_ACCESS_CHOICES = [['add_supplier', 'Add new supplier'], ['buying_prices', 'See buying prices']];
+export const ACCESS_KEYS = ['items_stock', ...STOCK_MENU_CHOICES.map(([k]) => k), ...EXTRA_ACCESS_CHOICES.map(([k]) => k)];
+export const hasAccess = (p, key) => !!p && p.active !== false && (p.role === 'OWNER' || !!(p.stock_access && p.stock_access[key]));
+
+/** Buying prices are for the Owner and for a person the Owner has switched "See buying prices" on for. */
+export const seesCosts = (p) => hasAccess(p, 'buying_prices');
+
+/** The Owner may edit any item; a Sales/Service Person only an item they added themselves, while they may still add items. */
+export const mayEditItem = (p, item) => !!p && !!item && p.active !== false && (p.role === 'OWNER' || (hasAccess(p, 'add_item') && item.created_by === p.business_user_id));
+
+/** Who may see the supplier names (to pick one, or because Suppliers / Items is theirs). */
+export const mayListSuppliers = (p) => !!p && p.active !== false && (p.role === 'OWNER' || !!p.can_see_purchases || ['items', 'add_item', 'suppliers', 'add_supplier'].some((k) => hasAccess(p, k)));
 
 /** Stock on the phone: every business that sells by item, the school canteen included (its item list is its catalogue, per outlet). */
 export const hasItemList = (p) => !!p && saleModeOf(p) !== 'CALCULATOR';
-/** The Items & Stock tile: the Business Owner only. */
-export const mayOpenItems = (p) => !!p && p.role === 'OWNER' && hasItemList(p);
+/** The Items & Stock tile: the Business Owner, and a Sales/Service Person it is switched on for. */
+export const mayOpenItems = (p) => !!p && (p.role === 'OWNER' || hasAccess(p, 'items_stock')) && hasItemList(p);
 
 /** The other tiles on Home. Shift Close is always there for everyone. With an item list, Suppliers and Reports live inside Items & Stock. */
 export const stockTiles = (p) => {

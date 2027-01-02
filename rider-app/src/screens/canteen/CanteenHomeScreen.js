@@ -38,13 +38,15 @@ export default function CanteenHomeScreen({ navigation }) {
   const go = (name, params) => navigation.navigate(name, params);
   const brand = brandForLevel(c.outlet && c.outlet.level);
   const owner = isOwner(c.profile);
-  const multi = businesses.filter((b) => b.role === 'OWNER').length > 1;
+  const multi = businesses.length > 1;
   const tiles = canteenTiles(c.profile, c.perm);
   // reorder and expiry notices are worked out here, from the stock on this phone
   const stock = useCanteenStock(c);
   const notes = owner ? stockNotices(stock.items.filter((i) => c.outlet && i.outlet_id === c.outlet.id), eatDateString(Date.now())) : null;
   const names = (list) => `${list.slice(0, 6).join(', ')}${list.length > 6 ? ` and ${list.length - 6} more` : ''}`;
-  const waitingCounts = (stock.info && stock.info.pending.length) || 0;
+  const asked = (stock.info && stock.info.pending) || [];
+  const waitingCounts = asked.filter((m) => m.type === 'COUNT_REQUEST').length;
+  const waitingOffs = asked.filter((m) => m.type === 'WRITEOFF_REQUEST').length;
   const short = (stock.info && stock.info.shortages.length) || 0;
   const logout = async () => {
     const yes = await confirmAction({ title: t('home.logout'), message: t('home.logout_q'), confirmText: t('home.logout') });
@@ -64,6 +66,7 @@ export default function CanteenHomeScreen({ navigation }) {
       {c.fromCache && c.online ? <Banner tone="amber" text={t('home.cached')} /> : null}
       {waiting.data ? <Banner tone="amber" text={`${waiting.data} ${t('sale.waiting')}`} onPress={() => go('CanteenReceipt', { list: true })} /> : null}
       {owner && waitingCounts ? <Banner tone="amber" text={`${waitingCounts} stock count${waitingCounts === 1 ? '' : 's'} to approve`} onPress={() => go('BusinessItems', { menu: 'count' })} /> : null}
+      {owner && waitingOffs ? <Banner tone="amber" text={`${waitingOffs} write-off${waitingOffs === 1 ? '' : 's'} to approve`} onPress={() => go('BusinessItems', { menu: 'writeoff' })} /> : null}
       {owner && short ? <Banner tone="red" text={`${short} item${short === 1 ? ' was' : 's were'} sold beyond the stock. Count to correct.`} onPress={() => go('BusinessItems', { menu: 'count' })} /> : null}
       {notes && notes.low.length ? <Banner tone="amber" text={`Running low: ${names(notes.low)}`} /> : null}
       {notes && notes.expired.length ? <Banner tone="red" text={`Expired: ${names(notes.expired)}`} /> : null}

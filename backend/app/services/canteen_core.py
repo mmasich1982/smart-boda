@@ -30,6 +30,9 @@ class Actor:
     def __init__(self, type_="USER", id_=None, name=None, role=None):
         self.type, self.id, self.name, self.role = type_, (str(id_) if id_ else None), name, role
         self.items_prices, self.perm = False, None          # set for a staff member: may they change items, and at which outlets
+        self.add_item = self.add_supplier = self.buying_prices = False      # their Items and Stock switches
+        self.had_add_item = None                                            # fn(when): was "Add item" on when this was made offline
+        self.ever_add_item = False
 
     @property
     def is_owner(self):

@@ -70,7 +70,7 @@ Object.keys(sample).forEach((name) => {
 });
 
 /** The person chose another business. */
-export async function switchBusiness(id) { await ensureMigrated(); return registry.switchTo(id); }
+export async function switchBusiness(id, options) { await ensureMigrated(); return registry.switchTo(id, options); }
 
 /**
  * Before the first /business/my-businesses answer arrives (a brand-new phone, maybe offline) the profile is built from what Setup My Profile saved,

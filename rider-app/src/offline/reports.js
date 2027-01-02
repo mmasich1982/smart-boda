@@ -95,7 +95,7 @@ function slow(d) {
     .sort(by('sold')).slice(0, 50);
   return table(cols(ITEM, ['qty', 'In stock'], ['sold', 'Sold in period'], ['last_sold', 'Last sold'], ['cost_value', 'Value (buying)']), rows, null, 'Slowest first. Sold 0 means dead stock for this period.');
 }
-const MOVE = { OPENING: 'Opening stock', RECEIVE: 'Received', PURCHASE: 'Bought', SALE: 'Sold', VOID: 'Cancelled', WRITEOFF: 'Written off', COUNT: 'Counted', COUNT_REQUEST: 'Count sent for approval', COUNT_REJECT: 'Count refused', ITEM: 'Item changed', NEW: 'Item added' };
+const MOVE = { OPENING: 'Opening stock', RECEIVE: 'Received', PURCHASE: 'Bought', SALE: 'Sold', VOID: 'Cancelled', WRITEOFF: 'Written off', COUNT: 'Counted', COUNT_REQUEST: 'Count sent for approval', COUNT_REJECTED: 'Count refused', WRITEOFF_REQUEST: 'Write-off sent for approval', WRITEOFF_REJECTED: 'Write-off refused', ITEM: 'Item changed', NEW: 'Item added' };
 function stockAudit(d) {
   const rows = d.moves.filter((m) => inPeriod(d, dayOf(m.at))).map((m) => ({ when: when(m.at), item: itemName(d, m.item_id), action: MOVE[m.type] || m.type, qty: m.qty_m === undefined ? '' : q(m.qty_m), by: nameOfUser(d, m.by) }));
   return table(cols(['when', 'When'], ITEM, ['action', 'What'], ['qty', 'Quantity'], ['by', 'By']), rows.sort(by('when', -1)));

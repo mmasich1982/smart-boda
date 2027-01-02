@@ -84,12 +84,13 @@ class BusinessUser(Base):
     status = Column(String(25), nullable=False, default=AWAITING)
     rider_id = Column(UUID(as_uuid=True), ForeignKey("rider.id", ondelete="SET NULL"))   # the account created at Setup My Profile
     perm_changed_at = Column(DateTime(timezone=True))                  # when this person's own tile choices last changed
+    stock_access = Column(JSON(none_as_null=True))                     # Items and Stock switches of a Sales/Service Person (services/team_permissions.py); NULL = none
     registered_at = Column(DateTime(timezone=True))
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
     __table_args__ = (
         Index("uq_business_user_biz_phone", "business_id", "phone_key", unique=True),                        # a person appears once in a business
-        Index("uq_business_user_sales_phone", "phone_key", unique=True, postgresql_where=text("role = 'SALES_PERSON'")),   # staff: ONE business only
+        # staff may work in several businesses of the SAME Owner: enforced by services/business_service.py (an index cannot express "same Owner")
         Index("ix_business_user_phone_key", "phone_key"),
         Index("ix_business_user_rider", "rider_id"),
         Index("ix_business_user_business", "business_id"),

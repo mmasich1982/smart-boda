@@ -2,10 +2,10 @@
 // Manage Businesses > Businesses and Users. Every business with its people, roles and status, and everything the Administrator can do
 // to a business after registering it (journey L): rename it, add a person, edit a name or number before the person has set up, name
 // another Owner, switch a person or the whole business off and on, and remove what nobody has set up yet (typo clean-up).
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  listBusinesses, updateBusiness, removeBusiness, deactivateBusiness, reactivateBusiness, addBusinessUser, updateBusinessUser,
+  listBusinesses, updateBusiness, removeBusiness, deactivateBusiness, reactivateBusiness, addBusinessUser, updateBusinessUser, checkBusinessPhone,
   removeBusinessUser, deactivateBusinessUser, reactivateBusinessUser, changeBusinessOwner,
 } from '../api/businesses';
 import { useApiResource } from '../hooks/useApiResource';
@@ -25,6 +25,25 @@ const USER_STATUS = { awaiting_registration: '🟡 Awaiting registration', regis
 const PHONE_RE = /^(\+254|254|0)(7|1)[0-9]{8}$/;
 const clean = (v) => (v || '').replace(/[ -]/g, '');
 const tick = (ok) => (ok ? '✅' : '🚫');
+
+/** Offers a Sales/Service Person who already works for this Owner, once the typed number is complete. */
+function SamePerson({ businessId, mobile, confirmed, onConfirm }) {
+  const [found, setFound] = useState(null);
+  const v = clean(mobile);
+  useEffect(() => {
+    setFound(null);
+    if (!PHONE_RE.test(v)) return undefined;
+    let on = true;
+    const t = setTimeout(() => {
+      Promise.resolve(checkBusinessPhone(v, { business_id: businessId })).then((res) => { if (on && res) setFound({ ...res, value: v }); }).catch(() => {});
+    }, 400);
+    return () => { on = false; clearTimeout(t); };
+  }, [v, businessId]);
+  if (!found || found.value !== v || found.available) return null;
+  if (!found.can_add_as_staff) return <p role="alert" style={{ color: '#b71c1c', fontSize: 13 }}>{found.message}</p>;
+  if (confirmed) return <p role="status" style={{ color: '#1b5e20', fontSize: 13 }}>✅ Same person: {found.staff_name}. Choose their roles for this business, then Add person.</p>;
+  return <div role="alert" style={{ fontSize: 13, marginTop: 8 }}>{found.message} <button className="primary" onClick={() => onConfirm(found.staff_name)}>Yes, same person</button></div>;
+}
 
 export default function BusinessesList() {
   const [q, setQ] = useState('');
@@ -119,7 +138,7 @@ export default function BusinessesList() {
                         <td>{editing ? <input aria-label="Person name" value={edit.full_name} onChange={(e) => setEdit({ ...edit, full_name: e.target.value })} style={{ padding: 4 }} /> : u.full_name}</td>
                         <td>{editing ? <input aria-label="Person number" value={edit.mobile_number} onChange={(e) => setEdit({ ...edit, mobile_number: e.target.value })} style={{ padding: 4 }} /> : <MaskedPhone value={u.mobile_number} />}</td>
                         <td>{u.role === 'OWNER' ? '👑 Business Owner' : 'Sales/Service Person'}</td>
-                        <td>{USER_STATUS[u.status] || u.status}</td>
+                        <td>{USER_STATUS[u.status] || u.status}{(u.also_in || []).length > 0 && <div className="muted" style={{ fontSize: 12 }}>Also in: {u.also_in.join(', ')}</div>}</td>
                         <td>{tick(u.purchases_allowed)}{u.role === 'OWNER' ? ' always' : u.can_see_purchases === null ? ' same as business' : ' own choice'}</td>
                         <td>{tick(u.expenses_allowed)}{u.role === 'OWNER' ? ' always' : u.can_see_expenses === null ? ' same as business' : ' own choice'}</td>
                         <td style={{ whiteSpace: 'nowrap' }}>
@@ -148,14 +167,15 @@ export default function BusinessesList() {
               <div className="card" style={{ marginTop: 10 }}>
                 <h4 style={{ marginTop: 0 }}>Add a Sales/Service Person to {b.business_name}</h4>
                 <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'end' }}>
-                  <label>Full name *<input aria-label="New person name" value={add.full_name} onChange={(e) => setAdd({ ...add, full_name: e.target.value })} style={{ display: 'block' }} /></label>
-                  <label>Mobile phone number *<input aria-label="New person number" value={add.mobile_number} placeholder="0712345678" onChange={(e) => setAdd({ ...add, mobile_number: e.target.value })} style={{ display: 'block' }} /></label>
+                  <label>Full name *<input aria-label="New person name" value={add.full_name} readOnly={!!add.same_staff} onChange={(e) => setAdd({ ...add, full_name: e.target.value })} style={{ display: 'block' }} /></label>
+                  <label>Mobile phone number *<input aria-label="New person number" value={add.mobile_number} placeholder="0712345678" onChange={(e) => setAdd({ ...add, mobile_number: e.target.value, same_staff: false })} style={{ display: 'block' }} /></label>
                   <label>Purchases tile <TriChoice label="New person purchases tile" value={add.can_see_purchases} onChange={(v) => setAdd({ ...add, can_see_purchases: v })} /></label>
                   <label>Expenses tile <TriChoice label="New person expenses tile" value={add.can_see_expenses} onChange={(v) => setAdd({ ...add, can_see_expenses: v })} /></label>
                   <button className="primary" disabled={!PHONE_RE.test(clean(add.mobile_number)) || add.full_name.trim().length < 2}
-                    onClick={() => run(() => addBusinessUser(b.id, { full_name: add.full_name.trim(), mobile_number: clean(add.mobile_number), can_see_purchases: add.can_see_purchases, can_see_expenses: add.can_see_expenses }), `${add.full_name.trim()} was added.`, () => setAdd(null))}>Add person</button>
+                    onClick={() => run(() => addBusinessUser(b.id, { full_name: add.full_name.trim(), mobile_number: clean(add.mobile_number), can_see_purchases: add.can_see_purchases, can_see_expenses: add.can_see_expenses, ...(add.same_staff ? { same_staff: true } : {}) }), `${add.full_name.trim()} was added.`, () => setAdd(null))}>Add person</button>
                   <button className="secondary" onClick={() => setAdd(null)}>Cancel</button>
                 </div>
+                <SamePerson businessId={b.id} mobile={add.mobile_number} confirmed={add.same_staff} onConfirm={(name) => setAdd({ ...add, same_staff: true, full_name: name })} />
               </div>)}
             </>)}
           </div>);

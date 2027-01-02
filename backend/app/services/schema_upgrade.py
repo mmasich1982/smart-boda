@@ -10,7 +10,7 @@
 # It never renames or drops anything. The .sql files in database/smart_bizna/ remain for manual use; 012 has a rollback file.
 import logging
 
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
@@ -22,6 +22,8 @@ STEP_013 = "013_sale_mode_team_permissions"
 STEP_015 = "015_preorder_accepted"
 STEP_016 = "016_photos_history_profit"
 STEP_017 = "017_three_team_roles"
+STEP_018 = "018_staff_in_several_businesses"
+STEP_019 = "019_sales_items_stock_access"
 
 
 def _is_pg(db: Session) -> bool:
@@ -133,6 +135,24 @@ def apply_017(db: Session) -> str:
     return f"applied, {changed} people"
 
 
+def apply_018(db: Session) -> str:
+    """A Sales/Service Person may work in several businesses of the same Owner: the one-business-only index goes (the Owner rule is checked in code)."""
+    db.execute(text("DROP INDEX IF EXISTS uq_business_user_sales_phone"))
+    db.commit()
+    return "applied"
+
+
+def apply_019(db: Session) -> str:
+    """Items and Stock switches for Sales/Service Persons, and who added a canteen item. Two empty columns; no rows change."""
+    insp = inspect(db.get_bind())
+    schema = "smart_boda" if _is_pg(db) else None
+    for table, column, kind in (("business_user", "stock_access", "JSON"), ("canteen_item", "created_by", "VARCHAR(36)")):
+        if column not in {c["name"] for c in insp.get_columns(table, schema=schema)}:
+            db.execute(text(f"ALTER TABLE {schema + '.' if schema else ''}{table} ADD COLUMN {column} {kind}"))
+    db.commit()
+    return "applied"
+
+
 def run(db: Session) -> dict:
     """Apply what is missing. Returns {step: message}. Never raises."""
     out = {}
@@ -142,7 +162,7 @@ def run(db: Session) -> dict:
             # A session-level advisory lock belongs to ONE connection, so it is taken and released on a connection kept just for this (the ORM session may use others while it commits).
             lock_conn = db.get_bind().connect()
             lock_conn.execute(text("SELECT pg_advisory_lock(:k)"), {"k": LOCK_KEY})
-        for step, fn in ((STEP_013, apply_013), (STEP_015, apply_015), (STEP_016, apply_016), (STEP_017, apply_017), (STEP_011, apply_011), (STEP_012, apply_012)):
+        for step, fn in ((STEP_019, apply_019), (STEP_013, apply_013), (STEP_015, apply_015), (STEP_016, apply_016), (STEP_017, apply_017), (STEP_018, apply_018), (STEP_011, apply_011), (STEP_012, apply_012)):
             try:
                 if step == STEP_012 and _logged(db, step):
                     # 012's data steps are safe to repeat and cheap: keep converting 5.0 pictures in batches on later starts until none remain

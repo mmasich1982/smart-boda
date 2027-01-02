@@ -41,9 +41,9 @@ export function canteenTiles(profile, perm) {
     add('perms', 'CanteenTeamPerms', '👥', 'home.perms');
     if (!stock) { add('suppliers', 'CanteenSuppliers', '🚚', 'home.suppliers'); add('reports', 'Reports', '📊', 'home.reports'); }
   }
-  add('shift', 'CanteenShiftClose', '🔒', 'home.shift');          // always there, for everyone
   add('queries', 'CanteenQueries', '💬', 'home.queries');
   add('outlet', 'CanteenOutlet', '🏫', 'home.outlet');
+  add('shift', 'CanteenShiftClose', '🔒', 'home.shift');          // always there, for everyone, and always the LAST tile
   return t;
 }
 

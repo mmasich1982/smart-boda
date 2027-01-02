@@ -1,5 +1,5 @@
 // rider-app/src/screens/business/stock/ItemFormScreen.js
-// SMART BIZNA RELEASE 5.5 build 2 step 4d: add an item, or open one to READ what was captured about it. Only a person who may change items sees the Edit button.
+// SMART BIZNA RELEASE 5.5 build 2 step 4d: add an item, or open one to READ what was captured about it. Edit is for the Owner, and for a Sales/Service Person on items they added.
 // Stock comes in through Business Purchases; write-off and stock count have their own cards under Items & Stock.
 import React, { useEffect, useState } from 'react';
 import { Alert, Text, Image } from 'react-native';
@@ -11,7 +11,7 @@ import store, { BusinessRuleError } from '../../../offline/businessRepository';
 import { ITEM_KINDS, stockLabel } from '../../../offline/stockEngine';
 import { eatDateString } from '../../../offline/businessReportUtils';
 import { useBizData, useBusinessProfile } from '../../../hooks/useBusiness';
-import { mayDo, seesCosts } from '../../../utils/saleModes';
+import { hasAccess, mayEditItem, seesCosts } from '../../../utils/saleModes';
 import { kes } from '../../../utils/businessFormat';
 
 import CategorySelect from './CategorySelect';
@@ -32,7 +32,10 @@ export default function ItemFormScreen({ navigation, route, onDone }) {
     else setF({ ...EMPTY, kind: offeringOf(profile) === 'SERVICES' ? 'SERVICE' : 'GOODS' });
   }, [item && item.id, offeringOf(profile)]);   // eslint-disable-line react-hooks/exhaustive-deps
   const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
-  const canEdit = mayDo(profile, 'items_prices') && !(profile && profile.business_type_code === 'school_canteen');
+  const canteen = !!profile && profile.business_type_code === 'school_canteen';
+  const owner = !!profile && profile.role === 'OWNER';
+  const canAdd = hasAccess(profile, 'add_item') && !canteen;
+  const canEdit = mayEditItem(profile, item) && !canteen;
   const goods = f.kind !== 'SERVICE';
   const shownPhoto = item ? item.photo : f.photo;
   const photos = useItemPhotos([{ photo: shownPhoto }]);
@@ -78,7 +81,7 @@ export default function ItemFormScreen({ navigation, route, onDone }) {
         </Card>
       ) : null}
 
-      {canEdit && (!item || editing) ? (
+      {(item ? canEdit && editing : canAdd) ? (
         <Card>
           {photos[shownPhoto] ? <Image testID="item-photo" source={{ uri: photos[shownPhoto] }} style={{ width: 140, height: 140, borderRadius: 10, alignSelf: 'center', marginBottom: 8 }} /> : null}
           {canTakePhoto() ? (
@@ -97,7 +100,7 @@ export default function ItemFormScreen({ navigation, route, onDone }) {
           <SupplierPicker profile={profile} value={f.supplier_id} onChange={set('supplier_id')} />
           {!item && goods ? <Hint>Stock comes in when you record a Business Purchase.</Hint> : null}
           <Btn label={item ? 'Save changes' : 'Save item'} onPress={save} disabled={busy} />
-          {item ? <Btn label={item.active ? 'Remove from the list' : 'Put back on the list'} kind="ghost" onPress={() => run(() => store.updateItem(item.id, { active: !item.active }))} disabled={busy} /> : null}
+          {item && owner ? <Btn label={item.active ? 'Remove from the list' : 'Put back on the list'} kind="ghost" onPress={() => run(() => store.updateItem(item.id, { active: !item.active }))} disabled={busy} /> : null}
           {item ? <Btn label="Cancel" kind="ghost" small onPress={() => setEditing(false)} /> : null}
         </Card>
       ) : null}

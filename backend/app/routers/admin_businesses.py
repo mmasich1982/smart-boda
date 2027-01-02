@@ -26,6 +26,7 @@
 # + optional per-person Yes/No) but only enforced in a later release.
 import math
 import re
+import uuid
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import List, Optional, Literal
@@ -44,7 +45,7 @@ from app.models.business import (BusinessUserPermission, Business, BusinessUser,
 from app.routers.mobile_number import validate_mobile_number
 from app.services.group_roles import phone_key
 from app.services.individual_rider_service import find_phone_conflict
-from app.services.business_service import existing_owner, business_memberships
+from app.services.business_service import existing_owner, business_memberships, existing_staff, owner_key, lock_number
 from app.services import business_performance_service as perf
 from app.services import team_permissions as TP
 from app.routers.business_ops import TeamPermsIn
@@ -67,6 +68,7 @@ class BusinessUserIn(BaseModel):
     can_see_expenses: Optional[bool] = None
     permissions: Optional[TeamPermsIn] = None      # RELEASE 5.5 build 2: Team permissions of a Sales/Service Person; left out = may sell, nothing else
     same_owner: bool = False                       # MULTIPLE BUSINESSES, user 1 only: the Administrator confirmed this number is an EXISTING Owner getting another business
+    same_staff: bool = False                       # the Administrator confirmed this is a Sales/Service Person who already works for THIS Owner in another business
 
     @field_validator("full_name")
     @classmethod
@@ -150,6 +152,7 @@ def _apply_roles(u: BusinessUser, changes: dict):
         if role in changes:
             setattr(u, column, changes[role])
             u.perm_changed_at = datetime.now(timezone.utc)
+    TP.set_access(u, changes)
 
 
 def _who(admin) -> str:
@@ -161,7 +164,8 @@ def _user_row(u: BusinessUser, b: Business, perms: dict) -> dict:
     return {"id": str(u.id), "full_name": u.full_name, "mobile_number": u.mobile_number, "role": u.role, "status": u.status,
             "can_see_purchases": u.can_see_purchases, "can_see_expenses": u.can_see_expenses,           # NULL = Same as business
             "purchases_allowed": purchases, "expenses_allowed": expenses,                                # the working answer
-            "permissions": perms, "can_see_costs": TP.sees_costs(perms, u.role == OWNER),
+            "permissions": perms, "can_see_costs": TP.sees_costs(perms, u.role == OWNER) or TP.access_of(u)["buying_prices"],
+            "stock_access": TP.access_stored(u),
             "registered_at": u.registered_at.isoformat() if u.registered_at else None}
 
 
@@ -196,9 +200,15 @@ def _row(b: Business, users, type_name=None, places=None, also=None) -> dict:
     canteen = ({r.business_user_id: r for r in db.query(CanteenUserPerm).filter_by(business_id=b.id).all()}
                if b.business_type_code == TP.CANTEEN_TYPE else {})
     perms = {u.id: TP.permissions_of(u, b.business_type_code, rows.get(u.id), canteen.get(u.id)) for u in users}
+    keys = [u.phone_key for u in users if u.role != OWNER]
+    elsewhere = {}
+    if keys:
+        for k, name in (db.query(BusinessUser.phone_key, Business.business_name).join(Business, Business.id == BusinessUser.business_id)
+                        .filter(BusinessUser.phone_key.in_(keys), BusinessUser.business_id != b.id).all()):
+            elsewhere.setdefault(k, []).append(name)
     return {"also_owns": also.get(b.id, []), "id": str(b.id), "business_name": b.business_name, "business_type_code": b.business_type_code, "business_type": type_name, **_place(b, places),
             "status": b.status, "sales_can_see_purchases": b.sales_can_see_purchases, "sales_can_see_expenses": b.sales_can_see_expenses,
-            "created_at": b.created_at.isoformat() if b.created_at else None, "sale_mode": b.sale_mode, "offering": b.offering, "users": [_user_row(u, b, perms[u.id]) for u in users]}
+            "created_at": b.created_at.isoformat() if b.created_at else None, "sale_mode": b.sale_mode, "offering": b.offering, "users": [{**_user_row(u, b, perms[u.id]), "also_in": sorted(elsewhere.get(u.phone_key, []))} for u in users]}
 
 
 def _type_name(db: Session, b: Business):
@@ -241,8 +251,30 @@ def _get_user(db: Session, b: Business, user_id) -> BusinessUser:
     return u
 
 
+def _staff_may_join(db: Session, phone, owner_phone_key, name="This person"):
+    """The existing Sales/Service Person behind this number, when they may also work for the Owner with `owner_phone_key`; otherwise a 409."""
+    staff = existing_staff(db, phone)
+    if not staff or find_phone_conflict(db, phone, allow_staff_reuse=True):
+        raise HTTPException(409, f"{name}: this number is not an existing Sales/Service Person, so it cannot be used for 'same person'.")
+    if not owner_phone_key or staff["owner_keys"] != {owner_phone_key}:
+        raise HTTPException(409, f"{name}: this person works for a different Owner. A person can only work in several businesses of the same Owner.")
+    return staff
+
+
+def _staff_person(db: Session, b: Business, staff, u: BusinessUserIn) -> BusinessUser:
+    """One more membership for a person who already works for this Owner: same name, same account, no second registration."""
+    now = datetime.now(timezone.utc)
+    person = BusinessUser(business_id=b.id, full_name=staff["full_name"], mobile_number=u.mobile_number, phone_key=phone_key(u.mobile_number), role=SALES_PERSON,
+                          status=REGISTERED if staff["registered"] else AWAITING, rider_id=staff["rider_id"], registered_at=now if staff["registered"] else None,
+                          can_see_purchases=u.can_see_purchases, can_see_expenses=u.can_see_expenses)          # roles are chosen for EACH business
+    if staff["registered"]:
+        b.status = ACTIVATED
+    return person
+
+
 @router.get("/phone-check")
-def phone_check(phone: str, db: Session = Depends(get_db)):
+def phone_check(phone: str, business_id: Optional[str] = None, owner_phone: Optional[str] = None, db: Session = Depends(get_db)):
+    """`business_id` (adding a person to a business) or `owner_phone` (the Owner typed on the registration form) says whose staff may be reused."""
     ok, normalized, err = validate_mobile_number(phone)
     if not ok:
         raise HTTPException(400, err or "Enter a valid Kenyan mobile number.")
@@ -252,6 +284,22 @@ def phone_check(phone: str, db: Session = Depends(get_db)):
         return {"available": False, "can_add_as_owner": True, "mobile_number": normalized, "where": "business_owner",
                 "owner_name": owner["full_name"], "owner_of": owner["businesses"],
                 "message": f"This person ({owner['full_name']}) already owns: {names}. You can register this business under the same Owner. For a Sales/Service Person this number cannot be used."}
+    staff = existing_staff(db, normalized)
+    if staff and not find_phone_conflict(db, normalized, allow_staff_reuse=True):
+        key, target = None, None
+        if business_id:
+            try:
+                target = db.get(Business, uuid.UUID(business_id))
+            except ValueError:
+                target = None
+            key = owner_key(db, target.id) if target else None
+        elif owner_phone and validate_mobile_number(owner_phone)[0]:
+            key = phone_key(owner_phone)
+        if key and staff["owner_keys"] == {key} and (target is None or target.id not in staff["business_ids"]):
+            names = ", ".join(b["business_name"] for b in staff["businesses"])
+            return {"available": False, "can_add_as_owner": False, "can_add_as_staff": True, "mobile_number": normalized, "where": "business_staff",
+                    "staff_name": staff["full_name"], "works_in": staff["businesses"],
+                    "message": f"{staff['full_name']} already works for this Owner in: {names}. You can add the same person to this business too."}
     c = find_phone_conflict(db, normalized)
     if c:
         return {"available": False, "can_add_as_owner": False, "mobile_number": normalized, "where": c["where"], "message": c["message"]}
@@ -335,7 +383,9 @@ def create_business(body: BusinessIn, db: Session = Depends(get_db), admin: Admi
         if k in seen:
             raise HTTPException(422, f"User {i} has the same mobile number as user {seen[k]}. Each person needs their own number.")
         seen[k] = i
-    owner_info = None
+    for u in sorted(body.users, key=lambda x: phone_key(x.mobile_number)):
+        lock_number(db, u.mobile_number)
+    owner_info, staff_info = None, {}
     for i, u in enumerate(body.users, start=1):                       # every number must exist nowhere in Smart Boda ...
         reuse = i == 1 and u.same_owner                               # ... except user 1 when the Administrator confirmed an EXISTING Owner
         if reuse:
@@ -344,6 +394,11 @@ def create_business(body: BusinessIn, db: Session = Depends(get_db), admin: Admi
                 raise HTTPException(409, f"User 1 ({u.full_name}): this number is not an existing Business Owner, so it cannot be used for 'same Owner'.")
         elif i > 1 and u.same_owner:
             raise HTTPException(409, f"User {i} ({u.full_name}): only the Business Owner (user 1) can be an existing Owner. A Sales/Service Person needs a number that exists nowhere in Smart Boda.")
+        if u.same_staff:                                              # ... or a Sales/Service Person who already works for this same Owner
+            if i == 1 or not owner_info:
+                raise HTTPException(409, f"User {i} ({u.full_name}): 'same person' is only for a Sales/Service Person of an existing Owner.")
+            staff_info[i - 1] = _staff_may_join(db, u.mobile_number, phone_key(body.users[0].mobile_number), f"User {i} ({u.full_name})")
+            continue
         c = find_phone_conflict(db, u.mobile_number, allow_owner_reuse=reuse)
         if c:
             raise HTTPException(409, f"User {i} ({u.full_name}): {c['message']} Use a different number.")
@@ -367,6 +422,12 @@ def create_business(body: BusinessIn, db: Session = Depends(get_db), admin: Admi
                                 registered_at=now if owner_info["registered"] else None))
             if owner_info["registered"]:
                 b.status = ACTIVATED                                  # they have already set up: the new business is live at once
+            continue
+        if i in staff_info:
+            person = _staff_person(db, b, staff_info[i], u)
+            db.add(person)
+            if u.permissions:
+                _apply_roles(person, u.permissions.changes())
             continue
         person = BusinessUser(business_id=b.id, full_name=u.full_name, mobile_number=u.mobile_number, phone_key=phone_key(u.mobile_number),
                               role=OWNER if owner else SALES_PERSON, status=AWAITING,
@@ -505,11 +566,18 @@ def add_user(business_id: RowId, body: BusinessUserIn, db: Session = Depends(get
     b = _get(db, business_id)
     if b.status == INACTIVE:
         raise HTTPException(409, "This business is switched off. Reactivate it before adding people.")
-    c = find_phone_conflict(db, body.mobile_number)
-    if c:
-        raise HTTPException(409, c["message"] + " Use a different number.")
-    person = BusinessUser(business_id=b.id, full_name=body.full_name, mobile_number=body.mobile_number, phone_key=phone_key(body.mobile_number),
-                          role=SALES_PERSON, status=AWAITING, can_see_purchases=body.can_see_purchases, can_see_expenses=body.can_see_expenses)
+    lock_number(db, body.mobile_number)
+    if body.same_staff:
+        staff = _staff_may_join(db, body.mobile_number, owner_key(db, b.id), body.full_name)
+        if b.id in staff["business_ids"]:
+            raise HTTPException(409, f"{staff['full_name']} is already in this business.")
+        person = _staff_person(db, b, staff, body)
+    else:
+        c = find_phone_conflict(db, body.mobile_number)
+        if c:
+            raise HTTPException(409, c["message"] + " Use a different number.")
+        person = BusinessUser(business_id=b.id, full_name=body.full_name, mobile_number=body.mobile_number, phone_key=phone_key(body.mobile_number),
+                              role=SALES_PERSON, status=AWAITING, can_see_purchases=body.can_see_purchases, can_see_expenses=body.can_see_expenses)
     db.add(person)
     try:
         if body.permissions:
@@ -530,7 +598,7 @@ def update_user(business_id: RowId, user_id: RowId, body: UserPatch, db: Session
         raise HTTPException(409, "This person has already set up in the app, so the name and number cannot be edited here. "
                                  "A phone change goes through the normal PIN recovery path.")
     if ({"full_name", "mobile_number"} & sent) and db.query(BusinessUser.id).filter(BusinessUser.phone_key == u.phone_key, BusinessUser.id != u.id).first():
-        raise HTTPException(409, "This Owner has more than one business, so the name and number are shared and cannot be edited here.")   # one person, one number
+        raise HTTPException(409, "This person is in more than one business, so the name and number are shared and cannot be edited here.")   # one person, one number
     if ({"can_see_purchases", "can_see_expenses"} & sent) and u.role == OWNER:
         raise HTTPException(422, "The Business Owner always sees both tiles, so there is nothing to choose.")
     if "permissions" in sent and body.permissions is not None and body.permissions.changes():
@@ -591,6 +659,9 @@ def reactivate_user(business_id: RowId, user_id: RowId, db: Session = Depends(ge
         raise HTTPException(409, "This person is not switched off.")
     if b.status == INACTIVE:
         raise HTTPException(409, "The business is switched off. Reactivate the business first.")
+    if u.role == SALES_PERSON:                                    # the Owners may have changed while they were switched off
+        lock_number(db, u.mobile_number)
+        _same_owner_only(db, u, owner_key(db, b.id))
     u.status = REGISTERED if u.rider_id else AWAITING             # back to where they were: set up, or still waiting to set up
     db.commit()
     return _full(db, b)
@@ -611,6 +682,11 @@ def change_owner(business_id: RowId, body: ChangeOwnerIn, db: Session = Depends(
     old = db.query(BusinessUser).filter(BusinessUser.business_id == b.id, BusinessUser.role == OWNER, BusinessUser.status != INACTIVE).first()
     if old and db.query(BusinessUser.id).filter(BusinessUser.phone_key == old.phone_key, BusinessUser.id != old.id).first():
         raise HTTPException(409, f"{old.full_name} also owns another business, so they cannot stay in this one as a Sales/Service Person. A person is either an Owner or staff, never both.")
+    if db.query(BusinessUser.id).filter(BusinessUser.phone_key == new.phone_key, BusinessUser.id != new.id).first():
+        raise HTTPException(409, f"{new.full_name} also works in another business as a Sales/Service Person, so they cannot become an Owner. A person is either an Owner or staff, never both.")
+    people = db.query(BusinessUser).filter(BusinessUser.business_id == b.id, BusinessUser.role == SALES_PERSON, BusinessUser.status != INACTIVE, BusinessUser.id != new.id).all()
+    for person in people:                                         # staff who also work elsewhere must still be working for ONE Owner
+        _same_owner_only(db, person, new.phone_key)
     if old:
         old.role, old.can_see_purchases, old.can_see_expenses = SALES_PERSON, None, None
         old.perm_changed_at = datetime.now(timezone.utc)
@@ -618,6 +694,16 @@ def change_owner(business_id: RowId, body: ChangeOwnerIn, db: Session = Depends(
     new.role, new.can_see_purchases, new.can_see_expenses = OWNER, None, None
     db.commit()
     return _full(db, b)
+
+
+def _same_owner_only(db: Session, u: BusinessUser, owner_phone_key):
+    """Every OTHER business this Sales/Service Person is switched on in must have the Owner `owner_phone_key`."""
+    others = (db.query(BusinessUser, Business).join(Business, Business.id == BusinessUser.business_id)
+              .filter(BusinessUser.phone_key == u.phone_key, BusinessUser.id != u.id, BusinessUser.status != INACTIVE).all())
+    for other, ob in others:
+        if other.role == OWNER or owner_key(db, ob.id) != owner_phone_key:
+            raise HTTPException(409, f"{u.full_name} also works in \u201c{ob.business_name}\u201d, which would then have a different Owner. "
+                                     "Switch them off in one of the businesses first.")
 
 
 def _lipa_rows(db: Session, business_id):

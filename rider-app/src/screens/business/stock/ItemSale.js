@@ -14,7 +14,7 @@ import { eatDateString } from '../../../offline/businessReportUtils';
 import { useBizDraft, useBizData } from '../../../hooks/useBusiness';
 import useShortcuts, { useReportTiles } from '../../../hooks/useShortcuts';
 import { useTimedMessage, SAVED_MESSAGE_MS } from '../../../hooks/useTimedMessage';
-import { mayOpenItems, mayDo } from '../../../utils/saleModes';
+import { mayOpenItems, hasAccess } from '../../../utils/saleModes';
 import { kes, defaultDueDate } from '../../../utils/businessFormat';
 import { SAVED_TEXT } from '../savedText';
 
@@ -67,8 +67,8 @@ export default function ItemSale({ navigation, tabs, profile, items, reloadItems
       {tabs}
       {!items.length ? (
         <View>
-          <Empty>There are no items on this phone yet. {mayDo(profile, 'items_prices') ? 'Add what you sell to start.' : 'The Business Owner, or a person given "Items and prices", can add them.'}</Empty>
-          {mayDo(profile, 'items_prices') ? <Btn label="Add items" onPress={() => navigation.navigate('BusinessItems')} /> : null}
+          <Empty>There are no items on this phone yet. {mayOpenItems(profile) && hasAccess(profile, 'add_item') ? 'Add what you sell to start.' : 'The Business Owner, or a person allowed to add items, can add them.'}</Empty>
+          {mayOpenItems(profile) && hasAccess(profile, 'add_item') ? <Btn label="Add items" onPress={() => navigation.navigate('BusinessItems')} /> : null}
         </View>
       ) : (
         <View>

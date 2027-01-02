@@ -10,6 +10,7 @@ import Pagination from '../components/Pagination';
 import TriChoice, { errText } from '../components/TriChoice';
 import { TEAM_ROLES } from '../components/SaleModeSelect';
 import StockView from '../components/StockView';
+import StockAccess from '../components/StockAccess';
 
 const tick = (ok) => (ok ? '✅ sees it' : '🚫 hidden');
 
@@ -66,7 +67,9 @@ export default function BusinessTilePermissions() {
                 </tbody>
               </table>
             </div>
-            {sellers.length > 0 && <p className="muted" style={{ fontSize: 13 }}>Each Sales/Service Person has three roles only: {TEAM_ROLES.map(([, text]) => text).join(', ')}. <b>Sell</b> is always on. The other two are off until switched on here or by the Owner. Items, prices and stock are for the Owner only.</p>}
+            {sellers.length > 0 && <p className="muted" style={{ fontSize: 13 }}>Each Sales/Service Person has three roles only: {TEAM_ROLES.map(([, text]) => text).join(', ')}. <b>Sell</b> is always on. The other two are off until switched on here or by the Owner. Items and Stock is switched on below, menu by menu. Reports are for the Owner only.</p>}
+            {sellers.map((u) => <StockAccess key={u.id} user={u} itemList={!!b.sale_mode && b.sale_mode !== 'CALCULATOR'}
+              onChange={(key, value) => save(() => updateBusinessUser(b.id, u.id, { permissions: { [key]: value } }), `${u.full_name}: saved.`)} />)}
             {b.sale_mode && b.sale_mode !== 'CALCULATOR' && <StockView business={b} />}
           </div>);
       })}

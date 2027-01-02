@@ -93,6 +93,56 @@ def may_sell(db: Session, biz, bu: BusinessUser, when=None) -> bool:
     return when < changed
 
 
+# ------------------------------------------------------------------------------------------------ Items and Stock for a Sales/Service Person
+# All off until the Owner or the Administrator switches them on, one by one, per business. The six menus under Items & Stock need the main
+# switch too; "Add new supplier" and "See buying prices" stand on their own (they also apply to Business Purchases). Reports are never given.
+STOCK_MENUS = ("items", "add_item", "stock_count", "write_off", "suggested_order", "suppliers")
+EXTRA_ACCESS = ("add_supplier", "buying_prices")
+ACCESS = ("items_stock",) + STOCK_MENUS + EXTRA_ACCESS
+
+
+def access_stored(bu: BusinessUser) -> dict:
+    """The switches as they are set (what the Team screens show)."""
+    saved = bu.stock_access or {}
+    return {k: bool(saved.get(k)) for k in ACCESS}
+
+
+def access_of(bu: BusinessUser) -> dict:
+    """What the person can really do. The Owner can do everything."""
+    if bu.role == OWNER:
+        return {k: True for k in ACCESS}
+    a = access_stored(bu)
+    return {k: a[k] and (k not in STOCK_MENUS or a["items_stock"]) for k in ACCESS}
+
+
+def set_access(bu: BusinessUser, changes: dict):
+    """`changes` holds only the switches being changed. The caller commits."""
+    changes = {k: bool(v) for k, v in changes.items() if k in ACCESS}
+    if not changes or bu.role == OWNER:
+        return
+    before = access_of(bu)
+    saved = dict(bu.stock_access or {})
+    saved.update(changes)
+    removed = dict(saved.get("removed_at") or {})
+    bu.stock_access = saved
+    after = access_of(bu)
+    now = datetime.now(timezone.utc).isoformat()
+    removed.update({k: now for k in ACCESS if before[k] and not after[k]})
+    bu.stock_access = dict(saved, removed_at=removed)
+
+
+def had_access(bu: BusinessUser, key: str, when=None) -> bool:
+    """Switched on now, or the work was saved on the phone (`when`) before it was switched off: offline work is never lost."""
+    if access_of(bu)[key]:
+        return True
+    taken = ((bu.stock_access or {}).get("removed_at") or {}).get(key)
+    if not (taken and when):
+        return False
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone(timedelta(hours=3)))
+    return when < datetime.fromisoformat(taken)
+
+
 COST_KEYS = {"cost", "margin", "avg_cost", "unit_cost", "value"}           # report columns that are, or are worked out from, buying prices
 
 

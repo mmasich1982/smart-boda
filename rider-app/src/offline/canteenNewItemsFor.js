@@ -17,7 +17,8 @@ export default function canteenNewItemsFor(businessId) {
       }
       return client.post(p, b);
     };
-    made.set(id, createCanteenNewItems({ kv, businessId: id, post }));
+    const who = async () => { const p = await (await require('./businessRepository').registry.store(id)).getProfile(); return p ? p.business_user_id : null; };
+    made.set(id, createCanteenNewItems({ kv, businessId: id, post, who }));
   }
   return made.get(id);
 }

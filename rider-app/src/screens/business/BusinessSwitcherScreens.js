@@ -1,6 +1,6 @@
 // rider-app/src/screens/business/BusinessSwitcherScreens.js
-// MULTIPLE BUSINESSES (Owner): the business switcher and ALL MY BUSINESSES.
-//   Switcher        : every business the Owner holds, with its type; tap one to open it. Switched-off businesses are listed but cannot be opened; a business
+// MULTIPLE BUSINESSES: the business switcher (Owner or Sales/Service Person) and ALL MY BUSINESSES (Owner).
+//   Switcher        : every business the person holds, with its type; tap one to open it. Switched-off businesses are listed but cannot be opened; a business
 //                     that has never loaded on this phone needs a connection once. Switching never waits for sync.
 //   All my businesses: one card per business (Income, Purchases, Expenses, Net Profit, what customers owe / what the business owes) for Today, This week
 //                     or This month, then "Total of all your businesses" (a plain sum). TOTALS ONLY: never a record, customer or supplier.
@@ -10,7 +10,7 @@ import { Text, TouchableOpacity, View } from 'react-native';
 import { Screen, BackLink, Title, Sub, Card, Row, Tabs, Banner, Badge, Hint, Section, s, C } from './BizUI';
 import { useMyBusinesses, useBizData } from '../../hooks/useBusiness';
 import { registry, switchBusiness, ensureBusinessProfile } from '../../offline/businessRepository';
-import { loadOverview } from '../../offline/businessOverview';
+import { localOverview } from '../../offline/businessOverview';
 import { runBusinessSyncCycle } from '../../offline/businessSyncService';
 import { isOnlineNow } from '../../offline/chamaConnectivity';
 import { kes } from '../../utils/businessFormat';
@@ -81,7 +81,7 @@ export function BusinessSwitcherScreen({ navigation }) {
   );
 }
 
-function Card1({ c, source, onOpen }) {
+function Card1({ c, onOpen }) {
   const inactive = c.active === false, unloaded = c.loaded === false;
   return (
     <Card onPress={inactive || unloaded ? undefined : () => onOpen(c)}>
@@ -93,10 +93,11 @@ function Card1({ c, source, onOpen }) {
           <Row k="Income" v={kes(c.income)} />
           <Row k="Purchases" v={kes(c.purchases)} />
           <Row k="Expenses" v={kes(c.expenses)} />
+          {c.cost_of_stock > 0 ? <Row k="Cost of stock sold or lost" v={kes(c.cost_of_stock)} /> : null}
           <Row k="Net Profit" v={kes(c.net_profit)} bold color={c.net_profit < 0 ? C.red : C.green} />
           <Row k="Customers owe you" v={kes(c.owed_to_business)} />
           <Row k="You owe suppliers" v={kes(c.owed_by_business)} />
-          {source === 'phone' && c.asOf ? <Hint>As of {clock(c.asOf)} (from this phone)</Hint> : null}
+          {c.asOf ? <Hint>As of {clock(c.asOf)}</Hint> : null}
         </>
       ) : null}
     </Card>
@@ -105,11 +106,21 @@ function Card1({ c, source, onOpen }) {
 
 export function AllBusinessesScreen({ navigation }) {
   const [period, setPeriod] = useState('today');
-  const { data, loading } = useBizData(async () => {
+  const [online, setOnline] = useState(true);
+  const { data, loading, reload } = useBizData(async () => {
     await ensureBusinessProfile();
-    const client = require('../../api/businessClient');
-    return loadOverview({ registry, fetchServer: client.businessOwnerOverview, online: await isOnlineNow().catch(() => false), period });
+    return localOverview(registry, period);
   }, [period], { pollMs: 0 });
+  // show what the phone has at once, then fetch the newest records of every business and work the figures out again
+  useEffect(() => {
+    let on = true;
+    (async () => {
+      const up = await isOnlineNow().catch(() => false);
+      if (on) setOnline(up);
+      if (up) { await runBusinessSyncCycle().catch(() => {}); if (on) reload(); }
+    })();
+    return () => { on = false; };
+  }, []);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const openBusiness = useCallback(async (c) => {
     try { await switchBusiness(c.business_id); runBusinessSyncCycle().catch(() => {}); } catch { /* stays here */ }
@@ -124,8 +135,8 @@ export function AllBusinessesScreen({ navigation }) {
       {loading && !data ? <Hint>Loading…</Hint> : null}
       {data ? (
         <>
-          {data.source === 'phone' ? <Banner tone="amber" text="Please enable online in order to get the newest records." /> : null}
-          {data.businesses.map((c) => <Card1 key={c.business_id} c={c} source={data.source} onOpen={openBusiness} />)}
+          {!online ? <Banner tone="amber" text="Please enable online in order to get the newest records." /> : null}
+          {data.businesses.map((c) => <Card1 key={c.business_id} c={c} onOpen={openBusiness} />)}
           <Section>Total of all your businesses</Section>
           <Card>
             <Row k="Income" v={kes(data.total.income)} />

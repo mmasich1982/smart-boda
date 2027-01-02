@@ -46,6 +46,11 @@ def staff_scope(rider=Depends(get_current_rider), bid: Optional[str] = Depends(b
     actor = K.Actor("USER", c.bu.id, c.bu.full_name, c.bu.role)
     if not actor.is_owner:
         actor.items_prices, actor.perm = TP.load(db, c.bu, c.biz.business_type_code)["items_prices"], K.perm_of(db, c.bu)
+        access = TP.access_of(c.bu)
+        actor.add_item, actor.add_supplier, actor.buying_prices = access["add_item"], access["add_supplier"], access["buying_prices"]
+        bu = c.bu
+        actor.had_add_item = lambda when: TP.had_access(bu, "add_item", when)
+        actor.ever_add_item = "add_item" in ((bu.stock_access or {}).get("removed_at") or {})
     return Scope(db, c.biz, c.bu, actor)
 
 
@@ -174,7 +179,7 @@ def _sees_costs(s: "Scope") -> bool:
     """RELEASE 5.5 build 2: buying prices go only to the Owner and the Administrator."""
     if s.bu is None:
         return True
-    return TP.sees_costs(TP.load(s.db, s.bu, s.biz.business_type_code), s.actor.is_owner)
+    return TP.sees_costs(TP.load(s.db, s.bu, s.biz.business_type_code), s.actor.is_owner) or TP.access_of(s.bu)["buying_prices"]
 
 
 def _need_sell(s: "Scope", when=None):
@@ -264,7 +269,10 @@ def build(prefix: str, scope_dep, admin: bool, tag: str) -> APIRouter:
 
     @r.put("/items/{item_id}/prices")
     def item_prices(item_id: str, body: dict, s: Scope = D):
-        return C.set_prices(s.db, s.bid, item_id, body, s.actor)
+        out = C.set_prices(s.db, s.bid, item_id, body, s.actor)
+        if not _sees_costs(s):
+            out.pop("supplier_prices", None)
+        return out
 
     @r.post("/items/{item_id}/image")
     def item_image(item_id: str, body: ImageBody, s: Scope = D):

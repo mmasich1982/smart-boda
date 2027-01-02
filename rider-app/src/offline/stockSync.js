@@ -52,10 +52,10 @@ export function fold(base, lines, seen = () => {}) {
   return out;
 }
 
-/** Team counts still waiting for the Owner. */
+/** Team counts and write-offs still waiting for the Owner. */
 export function pendingCounts(moves) {
   const decided = new Set(moves.filter((m) => m.request_id).map((m) => m.request_id));
-  return moves.filter((m) => m.type === 'COUNT_REQUEST' && !decided.has(m.id));
+  return moves.filter((m) => (m.type === 'COUNT_REQUEST' || m.type === 'WRITEOFF_REQUEST') && !decided.has(m.id));
 }
 
 /** What the Owner's phone sends after folding the server's lines: the new copy, the lines it now holds, and the days they touched. */

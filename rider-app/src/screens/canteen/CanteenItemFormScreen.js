@@ -15,7 +15,7 @@ import store from '../../offline/businessRepository';
 import { useCanteenStock } from '../../hooks/useCanteenStock';
 import { stockLabel } from '../../offline/stockEngine';
 import { eatDateString } from '../../offline/businessReportUtils';
-import { mayDo, seesCosts } from '../../utils/saleModes';
+import { mayEditItem, seesCosts } from '../../utils/saleModes';
 import { kes } from '../../utils/businessFormat';
 import { useCanteen } from '../../hooks/useCanteen';
 import { useCT, errMsg } from '../../hooks/useCanteenText';
@@ -51,7 +51,10 @@ export default function CanteenItemFormScreen({ navigation, route }) {
   const [prices, setPrices] = useState(() => Object.fromEntries(((given && given.new_prices) || []).map((p) => [p.outlet_id, String(p.selling_price)])));
   const [supplier, setSupplier] = useState(given ? given.supplier_id || null : null);
   const stock = useCanteenStock(c);
-  const canEdit = mayDo(c.profile, 'items_prices');
+  const owner = !!c.profile && c.profile.role === 'OWNER';
+  // the Owner, or the Sales/Service Person who added this item
+  const canEdit = owner || (!!given && mayEditItem(c.profile, given.pending ? { created_by: c.profile && c.profile.business_user_id } : given));
+  const [newPrice, setNewPrice] = useState(given && given.price != null ? String(given.price) : '');   // a Sales/Service Person reprices their own item here
   const mine = (c.perm && c.perm.outlet_ids) || [];
   const outlets = (c.outlets || []).filter((o) => o.active !== false && (!mine.length || mine.includes(o.id)));
 
@@ -60,7 +63,13 @@ export default function CanteenItemFormScreen({ navigation, route }) {
     const body = { name: f.name.trim(), sku: (f.sku || '').trim() || null, category_id: f.category_id, unit_id: f.unit_id, audience: f.audience || 'BOTH', active: !!f.active,
       reorder_level: f.reorder_level === '' ? 0 : num(f.reorder_level), reorder_qty: f.reorder_qty === '' ? 0 : num(f.reorder_qty), expiry_date: (f.expiry_date || '').trim() || null };
     if (!isNew) {
-      const r = await save.run(async () => c.client.patch(`/items/${id}`, body));
+      const repriced = !owner && c.outlet && String(newPrice).trim() !== '' && num(newPrice) !== (given && given.price);
+      if (repriced && !num(newPrice)) return setFailed(t('topup.need_amount'));
+      const r = await save.run(async () => {
+        const out = await c.client.patch(`/items/${id}`, body);
+        if (repriced) await c.client.put(`/items/${id}/prices`, { prices: [{ outlet_id: c.outlet.id, selling_price: num(newPrice) }] });
+        return out;
+      });
       if (r) { setMsg(t('common.saved')); setEditing(false); c.reload(); }
       return;
     }
@@ -154,7 +163,8 @@ export default function CanteenItemFormScreen({ navigation, route }) {
       <Field label={t('item.reorder_level')} value={f.reorder_level} onChangeText={set('reorder_level')} keyboardType="decimal-pad" />
       <Field label={t('item.reorder_qty')} value={f.reorder_qty} onChangeText={set('reorder_qty')} keyboardType="decimal-pad" />
       <Field label={t('stock.expiry')} value={f.expiry_date} onChangeText={set('expiry_date')} placeholder="YYYY-MM-DD" maxLength={10} />
-      <ChoiceChips label={t('common.active')} value={!!f.active} onChange={set('active')} options={[{ key: true, label: t('common.yes') }, { key: false, label: t('common.no') }]} />
+      {owner ? <ChoiceChips label={t('common.active')} value={!!f.active} onChange={set('active')} options={[{ key: true, label: t('common.yes') }, { key: false, label: t('common.no') }]} /> : null}
+      {!owner && !isNew ? <Field label={t('price.selling_one')} value={newPrice} onChangeText={setNewPrice} keyboardType="decimal-pad" /> : null}
       {isNew ? outlets.map((o) => <Field key={o.id} label={`${t('price.selling_one')}${outlets.length > 1 ? ` · ${o.name}` : ''}`} value={prices[o.id] || ''} onChangeText={(v) => setPrices((p) => ({ ...p, [o.id]: v }))} keyboardType="decimal-pad" placeholder="0.00" />) : null}
       {isNew ? <SupplierPicker profile={c.profile} value={supplier} onChange={setSupplier} /> : null}
       {failed ? <Banner tone="red" text={failed} /> : null}

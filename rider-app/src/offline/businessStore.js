@@ -19,7 +19,7 @@
 //   payment  {client_id, sale_client_id, amount, pay_type, notes, received_by, trading_at}   (Lipa Later: the business's own server tables, the rider's rules)
 //   supplierPayment {client_id, purchase_client_id, amount, pay_type, notes, received_by (= who paid the supplier), trading_at}
 import { KENYA_MSISDN, cleanMobile } from '../utils/setupProfileLogic';
-import { maySell, mayReceiveStock, mayDo, seesCosts, hasItemList } from '../utils/saleModes';
+import { maySell, mayReceiveStock, mayDo, seesCosts, hasItemList, hasAccess, mayEditItem, mayListSuppliers, ACCESS_KEYS } from '../utils/saleModes';
 import * as S from './stockEngine';
 import * as SS from './stockSync';
 import { sha256Hex } from './sha256';
@@ -80,7 +80,7 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
     if (!me || (me.business_id != null && String(me.business_id).trim().toLowerCase() !== BID)) rule('BUSINESS_MISMATCH', 'This profile is for a different business and was not saved.');   // never file B's profile under A (a partial update that names no business merges into this one)
     const old = await getProfile();
     const next = { ...(old || {}), ...me, business_id: (me.business_id != null ? String(me.business_id).trim().toLowerCase() : (old && old.business_id)) || undefined, fetchedAt: now() };
-    const changed = !old || ['role', 'business_id', 'business_name', 'active', 'can_see_purchases', 'can_see_expenses', 'business_type_code', 'business_type_name', 'sale_mode', 'offering', 'permissions', 'can_see_costs']
+    const changed = !old || ['role', 'business_id', 'business_name', 'active', 'can_see_purchases', 'can_see_expenses', 'business_type_code', 'business_type_name', 'sale_mode', 'offering', 'permissions', 'stock_access', 'can_see_costs']
       .some((k) => JSON.stringify(old[k]) !== JSON.stringify(next[k]));
     await write(K(PROFILE_KEY), next);
     return { changed, profile: next };
@@ -150,7 +150,7 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
   const oneAtATime = (fn) => { const run = turn.then(fn, fn); turn = run.then(() => {}, () => {}); return run; };
   const asRule = (fn) => { try { return fn(); } catch (e) { if (e instanceof S.StockError) rule(e.code, e.message); throw e; } };
   const metaFor = (me) => ({ at: new Date(now()).toISOString(), by: me, newId: () => rid('stk') });
-  const may = (p, permission) => { if (!mayDo(p, permission)) rule('TILE_NOT_ALLOWED', 'The Business Owner has not allowed this for you.'); };
+  const may = (p, permission) => { if (!(ACCESS_KEYS.includes(permission) ? hasAccess(p, permission) : mayDo(p, permission))) rule('TILE_NOT_ALLOWED', 'The Business Owner has not allowed this for you.'); };
 
   /** The items this person may see. Buying prices are left out for a person with no stock permission. */
   async function listItems({ includeRemoved = false } = {}) {
@@ -171,16 +171,18 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
   /** One change to the stock: `permission` is what the person needs, `fn` does it through the stock engine. Nothing is saved if it is refused. */
   const stockChange = (permission, fn) => oneAtATime(async () => {
     const { p, me } = await ctx();
-    may(p, permission);
     const st = await getStock();
+    if (typeof permission === 'function') permission(p, st); else may(p, permission);
     const out = asRule(() => fn(st, metaFor(me), p));
     await saveStock(st);
     return S.itemView(out, seesCosts(p));
   });
 
   /** A new item. An opening quantity (and buying price) may be given by a person who may also receive stock. */
-  const addItem = (input, opening) => stockChange('items_prices', (st, meta, p) => {
+  const addItem = (input, opening) => stockChange('add_item', (st, meta, p) => {
     const item = S.addItem(st, input, meta);
+    st.items[item.id].created_by = p.business_user_id;
+    st.items[item.id].saved_by = p.business_user_id;                // unsent changes go out only while their author is signed in
     if (opening && opening.qty !== '' && opening.qty !== undefined && opening.qty !== null && Number(opening.qty) !== 0) {
       may(p, 'receive_stock');
       S.receive(st, item.id, { qty: opening.qty, cost: opening.cost, expiry: input.expiry, type: 'OPENING' }, meta);
@@ -190,12 +192,12 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
   // ---------------------------------------------------------------- suppliers (the Owner adds and changes them; anyone who buys may pick one)
   async function listSuppliers({ includeRemoved = false } = {}) {
     const p = await getProfile();
-    if (!p || p.active === false || !(isOwner(p) || p.can_see_purchases)) return [];
+    if (!mayListSuppliers(p)) return [];
     return Object.values((await getStock()).suppliers).filter((x) => includeRemoved || x.active !== false).sort((a, b) => a.name.localeCompare(b.name));
   }
   const saveSupplier = (input, id) => oneAtATime(async () => {
     const p = await getProfile();
-    if (!isOwner(p)) rule('OWNER_ONLY', 'Only the Business Owner adds or changes suppliers.');
+    if (!isOwner(p) && (id || !hasAccess(p, 'add_supplier'))) rule('OWNER_ONLY', id ? 'Only the Business Owner changes suppliers.' : 'The Business Owner has not allowed you to add suppliers.');
     const st = await getStock();
     const old = id ? st.suppliers[id] : null;
     const name = String(input.name !== undefined ? input.name : (old && old.name) || '').trim().replace(/\s+/g, ' ').slice(0, 80);
@@ -206,7 +208,7 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
     const email = String(input.email !== undefined ? input.email || '' : (old && old.email) || '').trim().slice(0, 120);
     if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) rule('BAD_EMAIL', 'Enter a valid email address.');
     if (Object.values(st.suppliers).some((x) => x.id !== id && x.active !== false && x.name.toLowerCase() === name.toLowerCase())) rule('DUPLICATE', `${name} is already on the list.`);
-    const next = { id: id || uuid4(), name, phone: phone || null, email: email || null, active: input.active !== undefined ? !!input.active : (old ? old.active !== false : true), updated_at: new Date(now()).toISOString() };
+    const next = { id: id || uuid4(), name, phone: phone || null, email: email || null, active: input.active !== undefined ? !!input.active : (old ? old.active !== false : true), updated_at: new Date(now()).toISOString(), saved_by: p.business_user_id };
     st.suppliers[next.id] = next;
     if (!st.supplierDirty.includes(next.id)) st.supplierDirty.push(next.id);
     await saveStock(st);
@@ -214,18 +216,26 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
   });
 
   // ---------------------------------------------------------------- a canteen item made on this phone (its catalogue entry is sent separately)
-  const putCanteenItem = (def, prices, opening) => stockChange('items_prices', (st, meta) => {
+  const putCanteenItem = (def, prices, opening) => stockChange('add_item', (st, meta, p) => {
     let last = null;
     (prices || []).forEach(({ outlet_id: outlet, selling_price: price }) => {
       const id = `${outlet}|${def.id}`;
       const old = st.items[id];
-      st.items[id] = { qty_m: 0, avg_cost: null, counted_at: null, photo: null, ...old, id, outlet_id: outlet, catalogue_id: def.id, name: def.name, category: def.category || 'Other',
+      if (old && !isOwner(p) && !old.pending && old.created_by !== p.business_user_id) rule('OWNER_ONLY', 'Only the Business Owner changes this item.');
+      st.items[id] = { created_by: p.business_user_id, qty_m: 0, avg_cost: null, counted_at: null, photo: null, ...old, id, outlet_id: outlet, catalogue_id: def.id, name: def.name, category: def.category || 'Other',
         kind: def.kind || 'GOODS', price: Number(price), reorder: def.reorder === undefined || def.reorder === '' ? null : def.reorder, expiry: def.expiry || null, catalogue_expiry: def.expiry || null,
         supplier_id: def.supplier_id || null, active: def.active !== false, pending: true, updated_at: meta.at };
       last = st.items[id];
     });
     return last || { id: def.id };
   });
+
+  // the names of a school canteen's outlets, from what this phone last loaded for the outlet in use (empty until then)
+  const outletNames = async () => {
+    const current = await read(`canteen_outlet_v1:${BID}`, null);
+    const boot = await read(`canteen_boot_v1:${BID}:${current || 'default'}`, null);
+    return new Map(((boot && boot.data && boot.data.outlets) || []).map((o) => [o.id, o.name]));
+  };
 
   // ---------------------------------------------------------------- the bell: items that have reached their reorder level (worked out here, from the stock)
   const stockNotices = () => oneAtATime(async () => {
@@ -234,23 +244,33 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
     const low = new Map(Object.values((await getStock()).items).filter((i) => i.active && !S.isService(i) && i.reorder !== null && i.reorder !== undefined && i.qty_m <= i.reorder * 1000)
       .map((i) => [`low-stock-${i.id}`, i]));
     const all = await read(K(NOTE_KEY), []);
+    const before = JSON.stringify(all);                                                       // taken now: the notices are changed in place below
     const next = all.filter((n) => n.type !== 'low_stock' || low.has(n.id));                  // restocked: the notice goes, and can come again later
+    const outlets = p.business_type_code === 'school_canteen' ? await outletNames() : new Map();
     low.forEach((i, id) => {
+      const out = i.qty_m <= 0;
+      const where = outlets.get(i.outlet_id);
+      const title = `${out ? 'Out of stock:' : 'Reorder'} ${i.name}${where ? ` · ${where}` : ''}`;
       const message = `${S.qtyText(Math.max(i.qty_m, 0))} left (reorder level ${i.reorder}). Record a Business Purchase when it arrives.`;
       const have = next.find((n) => n.id === id);
-      if (have) have.message = message;
-      else next.push({ id, type: 'low_stock', item_id: i.id, title: `Reorder ${i.name}`, message, read: false, created_at: now() });
+      if (!have) { next.push({ id, type: 'low_stock', item_id: i.id, out, title, message, read: false, created_at: now() }); return; }
+      if (out && !have.out) Object.assign(have, { read: false, created_at: now() });            // it has now run out: alert once more, at the top
+      Object.assign(have, { out, message, title: where || !outlets.size ? title : have.title });
     });
-    if (JSON.stringify(next) !== JSON.stringify(all)) await write(K(NOTE_KEY), next);
+    if (JSON.stringify(next) !== before) await write(K(NOTE_KEY), next);
   });
 
-  const updateItem = (id, changes) => stockChange('items_prices', (st, meta) => S.updateItem(st, id, changes, meta));
+  // the Owner edits any item; a Sales/Service Person only one they added (and never takes it off the list)
+  const updateItem = (id, changes) => stockChange((p, st) => {
+    may(p, 'add_item');
+    if (!mayEditItem(p, st.items[id]) || (!isOwner(p) && changes.active === false)) rule('OWNER_ONLY', 'Only the Business Owner changes this item.');
+  }, (st, meta, p) => { const out = S.updateItem(st, id, changes, meta); st.items[id].saved_by = p.business_user_id; return out; });
   const receiveStock = (id, input) => stockChange('receive_stock', (st, meta) => S.receive(st, id, { ...input, type: 'RECEIVE', ref: null }, meta));
-  const writeOffStock = (id, input) => stockChange('writeoff', (st, meta) => S.writeOff(st, id, input, meta));
-  // counts: the Owner's own count applies at once; a team member's count waits for the Owner's approval
-  const countStock = (id, input) => stockChange('count_stock', (st, meta, p) => (isOwner(p) ? S.count(st, id, input, meta) : S.requestCount(st, id, input, meta)));
-  const decideCount = (requestId, approve) => stockChange('count_stock', (st, meta, p) => {
-    if (!isOwner(p)) rule('OWNER_ONLY', 'Only the Business Owner approves stock counts.');
+  const writeOffStock = (id, input) => stockChange('write_off', (st, meta, p) => (isOwner(p) ? S.writeOff(st, id, input, meta) : S.requestWriteOff(st, id, input, meta)));
+  // counts and write-offs: the Owner's own apply at once; a team member's wait for the Owner's approval (decideCount decides both)
+  const countStock = (id, input) => stockChange('stock_count', (st, meta, p) => (isOwner(p) ? S.count(st, id, input, meta) : S.requestCount(st, id, input, meta)));
+  const decideCount = (requestId, approve) => stockChange('stock_count', (st, meta, p) => {
+    if (!isOwner(p)) rule('OWNER_ONLY', 'Only the Business Owner approves stock counts and write-offs.');
     return S.decideCount(st, requestId, approve, meta);
   });
 
@@ -303,7 +323,7 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
   const readPhoto = async (id) => read(photoKey(id), null);
   /** Keeps a picture just taken (a small JPEG, base64) and returns its id, to be put on the item. */
   const savePhoto = (data) => oneAtATime(async () => {
-    may(await getProfile(), 'items_prices');
+    may(await getProfile(), 'add_item');
     const id = sha256Hex(data).slice(0, 32);
     await write(photoKey(id), { data });
     const st = await getStock();
@@ -321,7 +341,7 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
     if (!api.putPhoto) return;
     for (const id of (await getStock()).photoOutbox) {
       const v = await readPhoto(id);
-      try { if (v) await api.putPhoto(businessId, { id, data: v.data }); } catch (e) { const code = e && e.response && e.response.status; if (code !== 403 && code !== 422) continue; }
+      try { if (v) await api.putPhoto(businessId, { id, data: v.data }); } catch (e) { const code = e && e.response && e.response.status; if (code !== 422) continue; }
       await oneAtATime(async () => { const st = await getStock(); st.photoOutbox = st.photoOutbox.filter((x) => x !== id); await write(K(STOCK_KEY), st); });
     }
   }
@@ -387,8 +407,9 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
         const unsent = new Set(st.outbox);
         // on a shared phone each person's changes are sent only while that person is signed in, so they are never credited to someone else
         const lines = st.moves.filter((m) => unsent.has(m.id) && (!m.by || !m.by.user_id || m.by.user_id === p.business_user_id)).slice(0, 500);
-        const items = st.dirty.map((id) => st.items[id]).filter(Boolean).slice(0, 500);
-        const suppliers = st.supplierDirty.map((id) => st.suppliers[id]).filter(Boolean).slice(0, 500);
+        const own = (x) => x && (!x.saved_by || x.saved_by === p.business_user_id);
+        const items = st.dirty.map((id) => st.items[id]).filter(own).slice(0, 500);
+        const suppliers = st.supplierDirty.map((id) => st.suppliers[id]).filter(own).slice(0, 500);
         if (!lines.length && !items.length && !suppliers.length) break;
         const res = await api.push(businessId, { items: items.map(SS.itemForServer), lines, ...(suppliers.length ? { suppliers } : {}) });
         const refused = new Set(res.rejected.map((r) => r.id));
@@ -484,7 +505,7 @@ export function createBusinessStore({ kv, enqueue, now = () => Date.now(), ident
       if (hasItemLines(items)) asRule(() => S.applyRecord(stock, rec.client_id, 'PURCHASE', its, metaFor(me)));
       if (supplier) {
         S.supplierBuy(stock, supplier.id, { ref: rec.client_id, amount: total, method: pm }, metaFor(me));
-        if (isOwner(p)) its.forEach((l) => { const i = l.item_id && stock.items[l.item_id]; if (i && !i.supplier_id && !i.outlet_id) { i.supplier_id = supplier.id; i.updated_at = new Date(now()).toISOString(); stock.dirty.push(i.id); } });
+        if (isOwner(p)) its.forEach((l) => { const i = l.item_id && stock.items[l.item_id]; if (i && !i.supplier_id && !i.outlet_id) { i.supplier_id = supplier.id; i.saved_by = p.business_user_id; i.updated_at = new Date(now()).toISOString(); stock.dirty.push(i.id); } });
       }
       await saveStock(stock);
     }

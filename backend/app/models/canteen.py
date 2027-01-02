@@ -144,6 +144,7 @@ class CanteenItem(Base):
     pinned_outlets = Column(JSONB, nullable=False, default=list)   # outlet ids where this item is pinned to the sales grid
     active = Column(Boolean, nullable=False, default=True)
     note = Column(String(200))                                     # e.g. "name to be confirmed with the school"
+    created_by = Column(String(36))                                # the business_user who added it (a Sales/Service Person may edit what they added)
     created_at = _created()
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
     __table_args__ = (UniqueConstraint("business_id", "name", name="uq_canteen_item_name"), Index("ix_canteen_item_biz", "business_id"),

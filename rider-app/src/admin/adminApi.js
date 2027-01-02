@@ -63,7 +63,7 @@ export const getBusinessesMap = (params) => get('/admin/businesses/map', params)
 export const removeBusiness = (id) => del(`/admin/businesses/${id}`);
 export const deactivateBusiness = (id) => post(`/admin/businesses/${id}/deactivate`);
 export const reactivateBusiness = (id) => post(`/admin/businesses/${id}/reactivate`);
-export const checkBusinessPhone = (phone) => get('/admin/businesses/phone-check', { phone });
+export const checkBusinessPhone = (phone, extra) => get('/admin/businesses/phone-check', { phone, ...(extra || {}) });      // extra: { business_id } or { owner_phone }
 export const addBusinessUser = (id, u) => post(`/admin/businesses/${id}/users`, u);
 export const updateBusinessUser = (id, uid, u) => patch(`/admin/businesses/${id}/users/${uid}`, u);
 export const removeBusinessUser = (id, uid) => del(`/admin/businesses/${id}/users/${uid}`);

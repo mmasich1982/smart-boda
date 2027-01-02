@@ -20,6 +20,7 @@ import useSaleModeTabs from '../../components/SaleModeTabs';
 import { maySell, hasItemList } from '../../utils/saleModes';
 import ItemSale from './stock/ItemSale';
 import TodayHero from './TodayHero';
+import BusinessChips from './BusinessChips';
 import { SAVED_TEXT } from './savedText';
 import store, { BusinessRuleError } from '../../offline/businessRepository';
 import { useBizDraft, useBizData, useBusinessProfile } from '../../hooks/useBusiness';
@@ -34,7 +35,8 @@ const METHODS = [{ key: 'CASH', label: 'Cash' }, { key: 'MPESA', label: 'M-Pesa'
 export default function NewSaleScreen({ navigation }) {
   const { profile } = useBusinessProfile();
   const { data: items, reload: reloadItems } = useBizData(() => (hasItemList(profile) ? store.listItems() : Promise.resolve([])), [profile && profile.business_id, profile && profile.sale_mode]);
-  const { tab, bar } = useSaleModeTabs(profile, !!(items && items.length));
+  const { tab, bar: modeTabs } = useSaleModeTabs(profile, !!(items && items.length));
+  const bar = <><BusinessChips activeId={profile && profile.business_id} />{modeTabs}</>;     // one tap to sell for another business
   if (!maySell(profile)) return <Notice navigation={navigation} bar={null}><Banner tone="amber" text="Selling has not been allowed for you. Please ask the Business Owner." /></Notice>;
   if (tab === 'CALC') return <CalculatorSale navigation={navigation} bar={bar} />;
   if (profile && profile.business_type_code === 'school_canteen') {

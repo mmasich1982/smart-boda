@@ -11,7 +11,7 @@ import { eatDateString } from '../../../offline/businessReportUtils';
 
 const PER = 10;
 
-export default function StockCountPanel({ items, onSaved }) {
+export default function StockCountPanel({ items, onSaved, approval = false }) {
   const [typed, setTyped] = useState({}), [q, setQ] = useState(''), [show, setShow] = useState('ALL'), [page, setPage] = useState(1);
   const [result, setResult] = useState(null), [busy, setBusy] = useState(false);
   const today = eatDateString(Date.now());
@@ -64,7 +64,7 @@ export default function StockCountPanel({ items, onSaved }) {
       })}
       {!shown.length ? <Empty>{show === 'LEFT' && !q ? 'Everything has been counted today.' : 'No item matches.'}</Empty> : null}
       {pages > 1 ? <Pager page={at} pages={pages} from={(at - 1) * PER + 1} to={(at - 1) * PER + shown.length} total={found.length} onChange={setPage} /> : null}
-      {result && result.saved ? <Banner tone="green" text={`${result.saved} count${result.saved === 1 ? '' : 's'} saved.`} /> : null}
+      {result && result.saved ? <Banner tone="green" text={`${result.saved} count${result.saved === 1 ? '' : 's'} saved.${approval ? ' The Business Owner will approve them before the stock changes.' : ''}`} /> : null}
       {result && result.failed.length ? <Banner tone="red" text={result.failed.join('\n')} /> : null}
       <Btn label={filled.length ? `Save ${filled.length} count${filled.length === 1 ? '' : 's'}` : 'Save counts'} onPress={save} disabled={busy || !filled.length} />
     </View>

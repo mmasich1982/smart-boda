@@ -18,7 +18,7 @@ const PHONE_RE = /^(\+254|254|0)(7|1)[0-9]{8}$/;
 const clean = (v) => (v || '').replace(/[ -]/g, '');
 const keyOf = (v) => clean(v).replace(/\D/g, '').slice(-9);
 let seq = 0;
-const newRow = () => ({ key: ++seq, full_name: '', mobile_number: '', can_see_purchases: null, can_see_expenses: null, same_owner: false });
+const newRow = () => ({ key: ++seq, full_name: '', mobile_number: '', can_see_purchases: null, can_see_expenses: null, same_owner: false, same_staff: false });
 
 export default function RegisterBusiness() {
   const [name, setName] = useState('');
@@ -36,15 +36,18 @@ export default function RegisterBusiness() {
   const asked = useRef({});
 
   // Check each complete number once it has stopped changing.
-  const numbers = rows.map((r) => `${r.key}:${clean(r.mobile_number)}`).join('|');
+  const ownerPhone = rows[0] && rows[0].same_owner ? clean(rows[0].mobile_number) : '';      // whose staff may be the same person here
+  const numbers = `${ownerPhone}|` + rows.map((r) => `${r.key}:${clean(r.mobile_number)}`).join('|');
   useEffect(() => {
-    const timers = rows.map((r) => {
+    const timers = rows.map((r, i) => {
       const v = clean(r.mobile_number);
-      if (!PHONE_RE.test(v) || asked.current[r.key] === v) return null;
+      const extra = i > 0 && ownerPhone ? { owner_phone: ownerPhone } : undefined;
+      const key = `${v}|${extra ? ownerPhone : ''}`;
+      if (!PHONE_RE.test(v) || asked.current[r.key] === key) return null;
       return setTimeout(() => {
-        asked.current[r.key] = v;
-        checkBusinessPhone(v)
-          .then((res) => setChecks((c) => ({ ...c, [r.key]: { value: v, available: res.available, message: res.message, can_add_as_owner: !!res.can_add_as_owner, owner_name: res.owner_name, owner_of: res.owner_of || [] } })))
+        asked.current[r.key] = key;
+        checkBusinessPhone(v, extra)
+          .then((res) => setChecks((c) => ({ ...c, [r.key]: { value: v, available: res.available, message: res.message, can_add_as_owner: !!res.can_add_as_owner, owner_name: res.owner_name, owner_of: res.owner_of || [], can_add_as_staff: !!res.can_add_as_staff, staff_name: res.staff_name } })))
           .catch(() => setChecks((c) => { const n = { ...c }; delete n[r.key]; return n; }));
       }, 400);
     });
@@ -54,7 +57,8 @@ export default function RegisterBusiness() {
   const setRow = (key, patch) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   const dupOf = (r) => rows.find((o) => o.key !== r.key && PHONE_RE.test(clean(o.mobile_number)) && keyOf(o.mobile_number) === keyOf(r.mobile_number) && PHONE_RE.test(clean(r.mobile_number)));
   const offer = (r, i) => { const c = checks[r.key]; return i === 0 && c && c.value === clean(r.mobile_number) && c.can_add_as_owner ? c : null; };   // user 1 only
-  const taken = (r, i) => { const c = checks[r.key]; return c && c.value === clean(r.mobile_number) && !c.available && !(offer(r, i) && r.same_owner) ? c : null; };
+  const samePerson = (r, i) => { const c = checks[r.key]; return i > 0 && ownerPhone && c && c.value === clean(r.mobile_number) && c.can_add_as_staff ? c : null; };
+  const taken = (r, i) => { const c = checks[r.key]; return c && c.value === clean(r.mobile_number) && !c.available && !(offer(r, i) && r.same_owner) && !(samePerson(r, i) && r.same_staff) ? c : null; };
   const free = (r) => { const c = checks[r.key]; return c && c.value === clean(r.mobile_number) && c.available; };
   const blocked = rows.some((r, i) => taken(r, i) || dupOf(r));
   const ownerNames = (c) => (c.owner_of || []).map((b) => b.business_name).join(', ');
@@ -84,7 +88,7 @@ export default function RegisterBusiness() {
         sales_can_see_purchases: salesPurchases, sales_can_see_expenses: salesExpenses,
         users: rows.map((r, i) => ({
           full_name: r.full_name.trim(), mobile_number: clean(r.mobile_number),
-          ...(i === 0 ? (r.same_owner ? { same_owner: true } : {}) : { can_see_purchases: r.can_see_purchases, can_see_expenses: r.can_see_expenses }),
+          ...(i === 0 ? (r.same_owner ? { same_owner: true } : {}) : { can_see_purchases: r.can_see_purchases, can_see_expenses: r.can_see_expenses, ...(samePerson(r, i) && r.same_staff ? { same_staff: true } : {}) }),
         })),
       });
       const same = rows[0] && rows[0].same_owner;
@@ -127,11 +131,11 @@ export default function RegisterBusiness() {
               {i > 0 && <button className="secondary" style={{ float: 'right' }} onClick={() => setRows(rows.filter((x) => x.key !== r.key))}>Remove</button>}
             </div>
             <label style={{ display: 'block', margin: '6px 0' }}>Full name *
-              <input aria-label={`User ${i + 1} full name`} value={r.full_name} maxLength={80} readOnly={!!r.same_owner} onChange={(e) => setRow(r.key, { full_name: e.target.value })} style={{ display: 'block' }} />
+              <input aria-label={`User ${i + 1} full name`} value={r.full_name} maxLength={80} readOnly={!!(r.same_owner || r.same_staff)} onChange={(e) => setRow(r.key, { full_name: e.target.value })} style={{ display: 'block' }} />
               {errors[`n${r.key}`] && <span role="alert" style={{ color: 'red' }}>{errors[`n${r.key}`]}</span>}
             </label>
             <label style={{ display: 'block', margin: '6px 0' }}>Mobile phone number *
-              <input aria-label={`User ${i + 1} mobile number`} value={r.mobile_number} placeholder="0712345678" onChange={(e) => setRow(r.key, { mobile_number: e.target.value, same_owner: false })} style={{ display: 'block' }} />
+              <input aria-label={`User ${i + 1} mobile number`} value={r.mobile_number} placeholder="0712345678" onChange={(e) => setRow(r.key, { mobile_number: e.target.value, same_owner: false, same_staff: false })} style={{ display: 'block' }} />
               {errors[`m${r.key}`] && <span role="alert" style={{ color: 'red' }}>{errors[`m${r.key}`]}</span>}
             </label>
             {offer(r, i) && !r.same_owner && (
@@ -140,7 +144,13 @@ export default function RegisterBusiness() {
                 <div style={{ marginTop: 6 }}><button className="primary" onClick={() => setRow(r.key, { same_owner: true, full_name: offer(r, i).owner_name })}>Yes, same Owner</button> <span className="muted">Otherwise use a different number.</span></div>
               </div>)}
             {offer(r, i) && r.same_owner && <div role="status" data-testid="same-owner-confirmed" style={{ background: '#e8f5e9', border: '1px solid #43a047', color: '#1b5e20', padding: 8, borderRadius: 6, fontSize: 13 }}>✅ Same Owner: {offer(r, i).owner_name} will own this business as well as {ownerNames(offer(r, i))}. <button className="secondary" onClick={() => setRow(r.key, { same_owner: false })}>Undo</button></div>}
-            {taken(r, i) && !offer(r, i) && !(i > 0 && taken(r, i).can_add_as_owner) && <div role="alert" style={{ background: '#ffebee', border: '1px solid #d32f2f', color: '#b71c1c', padding: 8, borderRadius: 6, fontSize: 13 }}>🚫 {taken(r, i).message} Use a different number.</div>}
+            {samePerson(r, i) && !r.same_staff && (
+              <div role="alert" data-testid="same-person-offer" style={{ background: '#e8f0fe', border: '1px solid #1a4fa0', color: '#0d2a5c', padding: 8, borderRadius: 6, fontSize: 13 }}>
+                {samePerson(r, i).message}
+                <div style={{ marginTop: 6 }}><button className="primary" onClick={() => setRow(r.key, { same_staff: true, full_name: samePerson(r, i).staff_name })}>Yes, same person</button> <span className="muted">Otherwise use a different number.</span></div>
+              </div>)}
+            {samePerson(r, i) && r.same_staff && <div role="status" data-testid="same-person-confirmed" style={{ background: '#e8f5e9', border: '1px solid #43a047', color: '#1b5e20', padding: 8, borderRadius: 6, fontSize: 13 }}>✅ Same person: {samePerson(r, i).staff_name} will sell for this business too. Choose their roles for this business below. <button className="secondary" onClick={() => setRow(r.key, { same_staff: false })}>Undo</button></div>}
+            {taken(r, i) && !samePerson(r, i) && !offer(r, i) && !(i > 0 && taken(r, i).can_add_as_owner) && <div role="alert" style={{ background: '#ffebee', border: '1px solid #d32f2f', color: '#b71c1c', padding: 8, borderRadius: 6, fontSize: 13 }}>🚫 {taken(r, i).message} Use a different number.</div>}
             {i > 0 && taken(r, i) && taken(r, i).can_add_as_owner && <div role="alert" style={{ background: '#ffebee', border: '1px solid #d32f2f', color: '#b71c1c', padding: 8, borderRadius: 6, fontSize: 13 }}>🚫 This number belongs to a Business Owner, so it cannot be a Sales/Service Person. Use a different number.</div>}
             {dupOf(r) && !taken(r, i) && <div role="alert" style={{ background: '#ffebee', border: '1px solid #d32f2f', color: '#b71c1c', padding: 8, borderRadius: 6, fontSize: 13 }}>🚫 This number is already used by another person in this form.</div>}
             {free(r) && !dupOf(r) && <div role="status" style={{ background: '#e8f5e9', border: '1px solid #43a047', color: '#1b5e20', padding: 8, borderRadius: 6, fontSize: 13 }}>✅ This number is available.</div>}

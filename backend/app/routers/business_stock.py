@@ -34,7 +34,7 @@ QTY = Field(default=None, ge=-10**12, le=10**12)
 # what a person needs to send each kind of line. OWNER = the Owner only
 NEEDS = {"ITEM_ADDED": ("items_prices",), "ITEM_CHANGED": ("items_prices",), "OPENING": ("receive_stock",), "RECEIVE": ("receive_stock",),
          "PURCHASE": ("receive_stock",), "SUPPLIER_BUY": ("receive_stock",), "SALE": ("sell",), "VOID": ("sell", "receive_stock"), "WRITEOFF": ("writeoff",),
-         "COUNT_REQUEST": ("count_stock",), "COUNT": (), "COUNT_REJECTED": ()}
+         "COUNT_REQUEST": ("count_stock",), "WRITEOFF_REQUEST": ("writeoff",), "WRITEOFF_REJECTED": (), "COUNT": (), "COUNT_REJECTED": ()}
 DAYS_KEPT, IDS_KEPT, DAYS_SENT = 366, 92, 124        # 124: this month and the 3 before it, as the phone keeps
 MAX_PHOTOS = 2000
 COST_DAY_KEYS = ("sold_cost", "lost_cost", "spend", "owed")
@@ -68,7 +68,7 @@ class SupplierIn(BaseModel):
 class LineIn(BaseModel):
     model_config = ConfigDict(extra="ignore")
     id: str = ID
-    type: Literal["ITEM_ADDED", "ITEM_CHANGED", "OPENING", "RECEIVE", "PURCHASE", "SALE", "VOID", "WRITEOFF", "COUNT_REQUEST", "COUNT", "COUNT_REJECTED", "SUPPLIER_BUY"]
+    type: Literal["ITEM_ADDED", "ITEM_CHANGED", "OPENING", "RECEIVE", "PURCHASE", "SALE", "VOID", "WRITEOFF", "WRITEOFF_REQUEST", "WRITEOFF_REJECTED", "COUNT_REQUEST", "COUNT", "COUNT_REJECTED", "SUPPLIER_BUY"]
     item_id: str = STOCK_ID
     at: datetime
     of_at: Optional[datetime] = None
@@ -123,7 +123,7 @@ def _canteen_outlets(db, c: Ctx):
 
 def _perms(db, c: Ctx):
     perms = TP.load(db, c.bu, c.biz.business_type_code)
-    return perms, TP.sees_costs(perms, c.is_owner)
+    return perms, TP.sees_costs(perms, c.is_owner) or TP.access_of(c.bu)["buying_prices"]
 
 
 def _may(db, c: Ctx, perms, needed, when) -> bool:
@@ -132,6 +132,50 @@ def _may(db, c: Ctx, perms, needed, when) -> bool:
         return True
     row = db.query(BusinessUserPermission).filter_by(business_user_id=c.bu.id).first()
     return any(t and _aware(when) < _aware(t) for t in (TP.held_until(row, p) for p in needed))
+
+
+# what a Sales/Service Person needs, from their Items and Stock switches, for these kinds of line
+STAFF_NEEDS = {"ITEM_ADDED": "add_item", "ITEM_CHANGED": "add_item", "WRITEOFF_REQUEST": "write_off", "COUNT_REQUEST": "stock_count"}      # never a write-off or count itself: the Owner approves
+
+
+def _mine(db, c: Ctx, item_id: str) -> bool:
+    """Did this person add the item? (An item they added is theirs to edit.)"""
+    if _is_canteen(c):
+        from app.models import canteen as M
+        try:
+            cid = uuid.UUID(item_id.split("|")[-1])
+        except ValueError:
+            return False
+        return db.query(M.CanteenItem.id).filter_by(id=cid, business_id=c.biz.id, created_by=str(c.bu.id)).first() is not None
+    row = db.query(BusinessStockItem).filter_by(business_id=c.biz.id, item_id=item_id).first()
+    return bool(row and (row.data or {}).get("created_by") == str(c.bu.id))
+
+
+def _staff_line(db, c: Ctx, ln) -> bool:
+    if ln.type == "WRITEOFF_REQUEST" and ln.qty_m:               # a request moves no stock
+        return False
+    key = STAFF_NEEDS.get(ln.type)
+    if c.is_owner or not key or not TP.had_access(c.bu, key, _aware(ln.at)):
+        return False
+    return ln.type != "ITEM_CHANGED" or _mine(db, c, ln.item_id)
+
+
+def _supplier_there(db, bid, sp: "SupplierIn", canteen: bool):
+    """None = a new supplier. True = already there and this copy is the same or older. False = it would change the Owner's supplier."""
+    if not canteen:
+        row = db.query(BusinessSupplier).filter_by(business_id=bid, supplier_id=sp.id).first()
+        if row is None:
+            return None
+        return _aware(sp.updated_at) <= _aware(row.saved_at)
+    from app.models import canteen as M
+    try:
+        sid = uuid.UUID(sp.id)
+    except ValueError:
+        return False
+    row = db.query(M.CanteenSupplier).filter_by(id=sid, business_id=bid).first()
+    if row is None:
+        return None
+    return " ".join(sp.name.split()).lower() == row.name.lower()
 
 
 def _suppliers(db, bid, canteen: bool) -> list:
@@ -188,7 +232,10 @@ def get_stock(c: Ctx = Depends(stock_ctx), db: Session = Depends(get_db)):
     lines = [r.data for r in db.query(BusinessStockLine).filter_by(business_id=bid, folded=False).order_by(BusinessStockLine.received_at, BusinessStockLine.line_id)]
     qdata = dict(q.data) if q else {}
     if not costs:
-        lines = [_without_cost(x) for x in lines]
+        # the money paid to a supplier goes only to the person who recorded it (their phone needs it to undo it)
+        mine = str(c.bu.id)
+        lines = [_without_cost(x) if (x.get("by") or {}).get("id") == mine or x.get("type") != "SUPPLIER_BUY"
+                 else {k: v for k, v in _without_cost(x).items() if k != "amount"} for x in lines]
         qdata = {k: _without_cost(v) if isinstance(v, dict) else v for k, v in qdata.items()}
     days = {}
     if c.is_owner or perms.get("receive_stock") or perms.get("items_prices"):     # for the suggested order; reports are the Owner's only
@@ -214,7 +261,11 @@ def push_stock(body: PushIn, c: Ctx = Depends(stock_ctx), db: Session = Depends(
     bid, who = c.biz.id, {"id": str(c.bu.id), "name": (c.bu.full_name or "")[:80], "role": c.bu.role}
     out = {"items": [], "lines": [], "suppliers": [], "rejected": []}
     for sp in body.suppliers:                              # before the items and lines that name them
-        if c.is_owner and _save_supplier(db, bid, sp, _is_canteen(c)):
+        there = None if c.is_owner else _supplier_there(db, bid, sp, _is_canteen(c))
+        allowed = c.is_owner or TP.had_access(c.bu, "add_supplier", _aware(sp.updated_at))
+        if allowed and there is True:                      # a Sales/Service Person adds suppliers; they never change one
+            out["suppliers"].append(sp.id)
+        elif allowed and there is None and _save_supplier(db, bid, sp, _is_canteen(c)):
             out["suppliers"].append(sp.id)
         else:
             out["rejected"].append({"id": sp.id, "reason": "NOT_ALLOWED"})
@@ -222,15 +273,30 @@ def push_stock(body: PushIn, c: Ctx = Depends(stock_ctx), db: Session = Depends(
         if _is_canteen(c):                                          # canteen items are kept in the canteen catalogue
             out["rejected"].append({"id": it.id, "reason": "NOT_ALLOWED"})
             continue
-        if not _may(db, c, perms, ("items_prices",), it.updated_at):
+        if not c.is_owner and not TP.had_access(c.bu, "add_item", _aware(it.updated_at)):
             out["rejected"].append({"id": it.id, "reason": "NOT_ALLOWED"})
             continue
         row = db.query(BusinessStockItem).filter_by(business_id=bid, item_id=it.id).with_for_update().first()
+        data = it.model_dump(mode="json")
         if row is None:
-            db.add(BusinessStockItem(business_id=bid, item_id=it.id, data=it.model_dump(mode="json"), saved_at=_aware(it.updated_at), updated_by=who["name"]))
-        elif _aware(it.updated_at) >= _aware(row.saved_at):                  # the latest save wins
-            row.data, row.saved_at, row.updated_by = it.model_dump(mode="json"), _aware(it.updated_at), who["name"]
+            data["created_by"] = who["id"]
+            db.add(BusinessStockItem(business_id=bid, item_id=it.id, data=data, saved_at=_aware(it.updated_at), updated_by=who["name"]))
+        else:
+            old = row.data or {}
+            newer = _aware(it.updated_at) >= _aware(row.saved_at)            # the latest save wins
+            if not c.is_owner:
+                if old.get("created_by") != who["id"]:                        # somebody else's item: only a late resend is quietly accepted
+                    if _aware(it.updated_at) > _aware(row.saved_at):
+                        out["rejected"].append({"id": it.id, "reason": "NOT_ALLOWED"})
+                        continue
+                    newer = False
+                data["active"] = old.get("active", True)                      # removing an item from the list stays with the Owner
+            if newer:
+                if old.get("created_by"):
+                    data["created_by"] = old["created_by"]
+                row.data, row.saved_at, row.updated_by = data, _aware(it.updated_at), who["name"]
         out["items"].append(it.id)
+    db.flush()
     have = {r[0] for r in db.query(BusinessStockLine.line_id).filter(BusinessStockLine.business_id == bid, BusinessStockLine.line_id.in_([x.id for x in body.lines]))}
     copy = db.query(BusinessStockQuantity).filter_by(business_id=bid).first()
     seen = copy.recent_line_fingerprints if copy else None
@@ -240,7 +306,7 @@ def push_stock(body: PushIn, c: Ctx = Depends(stock_ctx), db: Session = Depends(
             out["lines"].append(ln.id)
             continue
         buying = ln.type in ("PURCHASE", "SUPPLIER_BUY", "VOID") and c.was_allowed_at(PURCHASE, ln.at)        # Business Purchases is how stock comes in
-        if not buying and not _may(db, c, perms, NEEDS[ln.type], ln.at):
+        if not buying and not _may(db, c, perms, NEEDS[ln.type], ln.at) and not _staff_line(db, c, ln):
             out["rejected"].append({"id": ln.id, "reason": "NOT_ALLOWED"})
             continue
         data = ln.model_dump(mode="json", exclude_none=True, exclude={"before", "after"})
@@ -266,7 +332,8 @@ class PhotoIn(BaseModel):
 def put_photo(body: PhotoIn, c: Ctx = Depends(stock_ctx), db: Session = Depends(get_db)):
     """One small JPEG taken on a phone. Only a person who may change items can add one."""
     perms, _costs = _perms(db, c)
-    if not (c.is_owner or perms.get("items_prices")):
+    # a picture taken before "Add item" was switched off still arrives
+    if not (c.is_owner or TP.access_of(c.bu)["add_item"] or "add_item" in ((c.bu.stock_access or {}).get("removed_at") or {})):
         raise HTTPException(403, {"code": "NOT_ALLOWED", "message": "Only the Business Owner can add item pictures."})
     if _is_canteen(c):
         raise HTTPException(422, {"code": "USE_CATALOGUE", "message": "Canteen pictures are kept with the canteen items."})

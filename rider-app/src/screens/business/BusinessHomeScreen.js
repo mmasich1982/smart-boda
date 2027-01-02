@@ -42,7 +42,8 @@ function Tile({ icon, label, onPress }) {
 export default function BusinessHomeScreen({ navigation }) {
   const { profile, loaded } = useBusinessProfile();
   const { businesses } = useMyBusinesses();
-  const multi = businesses.filter((b) => b.role === 'OWNER').length > 1;        // MULTIPLE BUSINESSES: the switcher only shows for an Owner of more than one
+  const multi = businesses.length > 1;                                              // MULTIPLE BUSINESSES: Owner or Sales/Service Person
+  const ownsMany = businesses.filter((b) => b.role === 'OWNER').length > 1;
   const tiles = businessHomeTiles(profile);
   const { data } = useBizData(async () => {
     const p = await store.getProfile();
@@ -82,7 +83,7 @@ export default function BusinessHomeScreen({ navigation }) {
         <Text style={s.hint}>Smart Bizna</Text>
         {owner ? <BellButton onPress={() => go('Notifications')} /> : null}
       </View>
-      {multi && owner ? (
+      {multi ? (
         <TouchableOpacity onPress={() => go('BusinessSwitcher')} accessibilityRole="button" accessibilityLabel={`${profile.business_name}. Switch business`}>
           <Title>{profile.business_name} ▾</Title>
         </TouchableOpacity>
@@ -113,13 +114,14 @@ export default function BusinessHomeScreen({ navigation }) {
       <View style={tileGrid}>
         {tiles.items ? <Tile icon="📦" label="Items & Stock" onPress={() => go('BusinessItems', { menu: 'items' })} /> : null}
         {tiles.suppliers ? <Tile icon="🚚" label="Suppliers" onPress={() => go('Suppliers')} /> : null}
-        {tiles.shift ? <Tile icon="🕒" label="Shift Close" onPress={() => go('ShiftClose')} /> : null}
         {tiles.reports ? <Tile icon="📊" label="Reports" onPress={() => go('Reports')} /> : null}
         {tiles.purchases ? <Tile icon="🛒" label="Business Purchases" onPress={() => go('BusinessPurchases')} /> : null}
         {tiles.expenses ? <Tile icon="🧾" label="Business Expenses" onPress={() => go('BusinessExpenses')} /> : null}
         <Tile icon="🤝" label="Lipa Later Customers Report" onPress={() => go('LipaLaterCustomers')} />
         {tiles.supplierLipa ? <Tile icon="🏦" label="Lipa Later Suppliers Report" onPress={() => go('SupplierLipaReport', { back: 'BusinessHome' })} /> : null}
         {tiles.performance ? <Tile icon="📈" label="My Business Financial Performance" onPress={() => go('BusinessFinancialPerformance')} /> : null}
+        {/* Shift Close is always the LAST tile */}
+        {tiles.shift ? <Tile icon="🕒" label="Shift Close" onPress={() => go('ShiftClose')} /> : null}
       </View>
 
       <BusinessGroupSection go={go} />      {/* SMART CABZ: only for a business user who is in a group */}
@@ -136,7 +138,7 @@ export default function BusinessHomeScreen({ navigation }) {
         <>
           <Section>My Business</Section>
           <Card>
-            {[['📊 My Daily Trade Summary', 'DailyTradeSummary'], ['📜 My Business Financial History and Statements', 'BusinessFinancialHistory'], ['👥 My Team', 'BusinessTeam'], ...(multi ? [['🏢 All my businesses', 'AllBusinesses']] : [])].map(([label, route]) => (
+            {[['📊 My Daily Trade Summary', 'DailyTradeSummary'], ['📜 My Business Financial History and Statements', 'BusinessFinancialHistory'], ['👥 My Team', 'BusinessTeam'], ...(ownsMany ? [['🏢 All my businesses', 'AllBusinesses']] : [])].map(([label, route]) => (
               <TouchableOpacity key={route} onPress={() => go(route)} style={{ paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: C.line }} accessibilityRole="button">
                 <Text style={{ fontSize: 15, fontWeight: '700', color: C.ink }}>{label}</Text>
               </TouchableOpacity>

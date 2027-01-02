@@ -97,8 +97,10 @@ export function receive(stock, id, { qty, cost, expiry, type = 'RECEIVE', ref },
   const q = toQtyM(item, qty);
   const unit = cost === undefined || cost === null || cost === '' ? null : money(cost, 'Enter the buying price.');
   const onHand = Math.max(item.qty_m, 0);
+  const firstDelivery = onHand === 0 && (item.avg_cost === null || item.avg_cost === undefined);      // never bought before
   if (unit !== null) item.avg_cost = item.avg_cost === null || onHand === 0 ? unit : Math.round((onHand * cents(item.avg_cost) + q * cents(unit)) / (onHand + q)) / 100;
-  const date = dateOrNull(expiry);
+  // an expiry date typed when the item was added belongs to the first delivery, unless another date is given with it
+  const date = dateOrNull(expiry) || (firstDelivery ? item.expiry || null : null);
   // one expiry date per item: while older stock is still on the shelf the EARLIER date stays, so old goods are never sold on the new date
   if (onHand === 0) item.expiry = date; else if (date && (!item.expiry || date < item.expiry)) item.expiry = date;
   item.qty_m += q;
@@ -114,6 +116,17 @@ export function writeOff(stock, id, { qty, reason }, meta) {
   if (q > item.qty_m) fail('NOT_ENOUGH', `Only ${qtyText(item.qty_m)} of ${item.name} in stock.`);
   item.qty_m -= q;
   log(stock, meta, { type: 'WRITEOFF', item_id: id, qty_m: -q, reason });
+  return item;
+}
+
+/** A Sales/Service Person's write-off moves nothing until the Owner approves it. `counted_m` carries the quantity asked for. */
+export function requestWriteOff(stock, id, { qty, reason }, meta) {
+  const item = itemOf(stock, id);
+  if (isService(item)) fail('SERVICE', `${item.name} is a service: it has no stock.`);
+  if (!WRITEOFF_REASONS.some((r) => r.key === reason)) fail('NO_REASON', 'Choose a reason.');
+  const q = toQtyM(item, qty);
+  if (q > item.qty_m) fail('NOT_ENOUGH', `Only ${qtyText(item.qty_m)} of ${item.name} in stock.`);
+  log(stock, meta, { type: 'WRITEOFF_REQUEST', item_id: id, counted_m: q, reason });
   return item;
 }
 
@@ -137,10 +150,22 @@ export function requestCount(stock, id, { qty }, meta) {
 }
 
 const MOVING = ['OPENING', 'RECEIVE', 'PURCHASE', 'SALE', 'WRITEOFF', 'VOID'];
+/** The Owner approves or refuses a team write-off. An approved one is dated when it was asked for. */
+function decideWriteOff(stock, req, approve, meta) {
+  const item = itemOf(stock, req.item_id);
+  if (!approve) { log(stock, meta, { type: 'WRITEOFF_REJECTED', item_id: item.id, request_id: req.id }); return item; }
+  if (item.counted_at && item.counted_at > req.at) fail('NO_COUNT', `${item.name} has been counted since, so the count already covers this. Refuse this write-off.`);
+  if (req.counted_m > item.qty_m) fail('NOT_ENOUGH', `Only ${qtyText(Math.max(item.qty_m, 0))} of ${item.name} in stock. Refuse this write-off or count the item.`);
+  log(stock, { ...meta, at: req.at }, { type: 'WRITEOFF', item_id: item.id, qty_m: -req.counted_m, reason: req.reason, request_id: req.id });
+  item.qty_m -= req.counted_m;
+  return item;
+}
+
 /** The Owner approves or refuses a team count. An approved count is the quantity at the TIME COUNTED: what happened after it still applies. */
 export function decideCount(stock, requestId, approve, meta) {
-  const req = stock.moves.find((m) => m.id === requestId && m.type === 'COUNT_REQUEST');
-  if (!req || stock.moves.some((m) => m.request_id === requestId)) fail('NO_COUNT', 'This count has already been dealt with.');
+  const req = stock.moves.find((m) => m.id === requestId && (m.type === 'COUNT_REQUEST' || m.type === 'WRITEOFF_REQUEST'));
+  if (!req || stock.moves.some((m) => m.request_id === requestId)) fail('NO_COUNT', 'This request has already been dealt with.');
+  if (req.type === 'WRITEOFF_REQUEST') return decideWriteOff(stock, req, approve, meta);
   const item = itemOf(stock, req.item_id);
   if (!approve) { log(stock, meta, { type: 'COUNT_REJECTED', item_id: item.id, request_id: requestId }); return item; }
   if (item.counted_at && item.counted_at > req.at) fail('NO_COUNT', `${item.name} has been counted again since. Refuse this older count.`);
@@ -240,7 +265,7 @@ export function reverseRecord(stock, ref, meta) {
 export function pruneMoves(stock, cutoffIso) {
   const before = stock.moves.length;
   const keep = new Set(stock.outbox || []);
-  stock.moves = stock.moves.filter((m) => m.at >= cutoffIso || keep.has(m.id) || m.type === 'COUNT_REQUEST');
+  stock.moves = stock.moves.filter((m) => m.at >= cutoffIso || keep.has(m.id) || m.type === 'COUNT_REQUEST' || m.type === 'WRITEOFF_REQUEST');
   return before - stock.moves.length;
 }
 

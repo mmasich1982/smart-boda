@@ -1,7 +1,7 @@
 // rider-app/src/screens/admin/AdminBusinessScreens.js
 // Manage Businesses: Register a Business, Businesses and Users, Tile Permissions, Business Types, Statement Requests.
 // The same rules and the same server routes as the console pages (admin-console/src/pages/*), laid out for a phone. Every list is paged.
-import { SALE_MODE_CHOICES } from '../../utils/saleModes';
+import { SALE_MODE_CHOICES, STOCK_MENU_CHOICES, EXTRA_ACCESS_CHOICES } from '../../utils/saleModes';
 import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, TouchableOpacity } from 'react-native';
 import { AdminScreen, Card, Btn, Badge, Field, Tabs, Hint, Section, StatTile, StatRow, SearchBox, PhoneText, Pager, ListState, Notice, useNotice, useAdminList, useClientList,
@@ -61,7 +61,7 @@ function BusinessTypePicker({ value, onChange, error }) {
 
 // ---------------------------------------------------------------------------------------------- Register a Business
 let seq = 0;
-const newRow = () => ({ key: ++seq, full_name: '', mobile_number: '', can_see_purchases: null, can_see_expenses: null, same_owner: false });
+const newRow = () => ({ key: ++seq, full_name: '', mobile_number: '', can_see_purchases: null, can_see_expenses: null, same_owner: false, same_staff: false });
 
 export function RegisterBusinessScreen({ navigation }) {
   const [name, setName] = useState('');
@@ -78,14 +78,17 @@ export function RegisterBusinessScreen({ navigation }) {
   const { notice, ok, fail, clear } = useNotice();
   const asked = useRef({});
 
-  const numbers = rows.map((r) => `${r.key}:${cleanPhone(r.mobile_number)}`).join('|');
+  const ownerPhone = rows[0] && rows[0].same_owner ? cleanPhone(rows[0].mobile_number) : '';      // whose staff may be the same person here
+  const numbers = `${ownerPhone}|` + rows.map((r) => `${r.key}:${cleanPhone(r.mobile_number)}`).join('|');
   useEffect(() => {                                   // every number is checked against ALL of Smart Boda and Smart Bizna once typing stops
-    const timers = rows.map((r) => {
+    const timers = rows.map((r, i) => {
       const v = cleanPhone(r.mobile_number);
-      if (!isPhone(v) || asked.current[r.key] === v) return null;
+      const extra = i > 0 && ownerPhone ? { owner_phone: ownerPhone } : undefined;
+      const key = `${v}|${extra ? ownerPhone : ''}`;
+      if (!isPhone(v) || asked.current[r.key] === key) return null;
       return setTimeout(() => {
-        asked.current[r.key] = v;
-        checkBusinessPhone(v).then((res) => setChecks((c) => ({ ...c, [r.key]: { value: v, available: res.available, message: res.message, can_add_as_owner: !!res.can_add_as_owner, owner_name: res.owner_name, owner_of: res.owner_of || [] } })))
+        asked.current[r.key] = key;
+        checkBusinessPhone(v, extra).then((res) => setChecks((c) => ({ ...c, [r.key]: { value: v, available: res.available, message: res.message, can_add_as_owner: !!res.can_add_as_owner, owner_name: res.owner_name, owner_of: res.owner_of || [], can_add_as_staff: !!res.can_add_as_staff, staff_name: res.staff_name } })))
           .catch(() => setChecks((c) => { const n = { ...c }; delete n[r.key]; return n; }));
       }, 400);
     });
@@ -96,7 +99,8 @@ export function RegisterBusinessScreen({ navigation }) {
   const dupOf = (r) => rows.find((o) => o.key !== r.key && isPhone(o.mobile_number) && isPhone(r.mobile_number) && phoneKey(o.mobile_number) === phoneKey(r.mobile_number));
   const verdict = (r) => { const c = checks[r.key]; return c && c.value === cleanPhone(r.mobile_number) ? c : null; };
   const offer = (r, i) => { const c = verdict(r); return i === 0 && c && c.can_add_as_owner ? c : null; };
-  const taken = (r, i) => { const c = verdict(r); return c && !c.available && !(offer(r, i) && r.same_owner) ? c : null; };
+  const samePerson = (r, i) => { const c = verdict(r); return i > 0 && ownerPhone && c && c.can_add_as_staff ? c : null; };
+  const taken = (r, i) => { const c = verdict(r); return c && !c.available && !(offer(r, i) && r.same_owner) && !(samePerson(r, i) && r.same_staff) ? c : null; };
   const blocked = rows.some((r, i) => taken(r, i) || dupOf(r));
   const ownerNames = (c) => (c.owner_of || []).map((b) => b.business_name).join(', ');
 
@@ -124,7 +128,7 @@ export function RegisterBusinessScreen({ navigation }) {
         latitude: loc.latitude, longitude: loc.longitude, location_accuracy_m: loc.source === 'gps' ? loc.accuracy : null, location_source: loc.source,
         sales_can_see_purchases: salesPurchases, sales_can_see_expenses: salesExpenses,
         users: rows.map((r, i) => ({ full_name: r.full_name.trim(), mobile_number: cleanPhone(r.mobile_number),
-          ...(i === 0 ? (r.same_owner ? { same_owner: true } : {}) : { can_see_purchases: r.can_see_purchases, can_see_expenses: r.can_see_expenses }) })),
+          ...(i === 0 ? (r.same_owner ? { same_owner: true } : {}) : { can_see_purchases: r.can_see_purchases, can_see_expenses: r.can_see_expenses, ...(samePerson(r, i) && r.same_staff ? { same_staff: true } : {}) }) })),
       });
       ok(rows[0] && rows[0].same_owner
         ? `${res.business_name} was registered under the same Owner. ${res.status === 'activated' ? 'The Owner will see it in their app the next time they are online.' : 'They will see both businesses after they set up in the app.'}`
@@ -157,14 +161,17 @@ export function RegisterBusinessScreen({ navigation }) {
               <Text style={{ fontWeight: '800', color: C.ink }}>User {i + 1} — {i === 0 ? 'Business Owner' : 'Sales/Service Person'}</Text>
               {i > 0 ? <Btn label="Remove" kind="ghost" small onPress={() => setRows(rows.filter((x) => x.key !== r.key))} /> : null}
             </View>
-            <Field label="Full name *" value={r.full_name} maxLength={80} editable={!r.same_owner} onChangeText={(v) => setRow(r.key, { full_name: v })} error={errors[`n${r.key}`]} />
-            <Field label="Mobile phone number *" value={r.mobile_number} placeholder="0712345678" keyboardType="phone-pad" onChangeText={(v) => setRow(r.key, { mobile_number: v, same_owner: false })} error={errors[`m${r.key}`]} />
+            <Field label="Full name *" value={r.full_name} maxLength={80} editable={!(r.same_owner || r.same_staff)} onChangeText={(v) => setRow(r.key, { full_name: v })} error={errors[`n${r.key}`]} />
+            <Field label="Mobile phone number *" value={r.mobile_number} placeholder="0712345678" keyboardType="phone-pad" onChangeText={(v) => setRow(r.key, { mobile_number: v, same_owner: false, same_staff: false })} error={errors[`m${r.key}`]} />
             {o && !r.same_owner ? (
               <Banner tone="amber" text={`${o.owner_name} already owns: ${ownerNames(o)}. Register this business under the same Owner? They will not need to register again.`} onPress={() => setRow(r.key, { same_owner: true, full_name: o.owner_name })} />
             ) : null}
             {o && !r.same_owner ? <Btn label="Yes, same Owner" small onPress={() => setRow(r.key, { same_owner: true, full_name: o.owner_name })} /> : null}
             {o && r.same_owner ? <Banner tone="green" text={`✅ Same Owner: ${o.owner_name} will own this business as well as ${ownerNames(o)}. Tap to undo.`} onPress={() => setRow(r.key, { same_owner: false })} /> : null}
-            {t && !o ? <PhoneVerdict taken message={i > 0 && t.can_add_as_owner ? 'This number belongs to a Business Owner, so it cannot be a Sales/Service Person.' : t.message} /> : null}
+            {samePerson(r, i) && !r.same_staff ? <Banner tone="amber" text={samePerson(r, i).message} /> : null}
+            {samePerson(r, i) && !r.same_staff ? <Btn label="Yes, same person" small onPress={() => setRow(r.key, { same_staff: true, full_name: samePerson(r, i).staff_name })} /> : null}
+            {samePerson(r, i) && r.same_staff ? <Banner tone="green" text={`✅ Same person: ${samePerson(r, i).staff_name} will sell for this business too. Choose their roles for this business below. Tap to undo.`} onPress={() => setRow(r.key, { same_staff: false })} /> : null}
+            {t && !o && !samePerson(r, i) ? <PhoneVerdict taken message={i > 0 && t.can_add_as_owner ? 'This number belongs to a Business Owner, so it cannot be a Sales/Service Person.' : t.message} /> : null}
             {dupOf(r) && !t ? <PhoneVerdict taken message="This number is already used by another person in this form." /> : null}
             {c && c.available && !dupOf(r) ? <PhoneVerdict ok /> : null}
             {i === 0 ? <Hint>The Business Owner always sees every tile.</Hint> : (
@@ -195,6 +202,25 @@ export function RegisterBusinessScreen({ navigation }) {
 }
 
 // ---------------------------------------------------------------------------------------------- Businesses and Users
+/** Offers a Sales/Service Person who already works for this Owner, once the typed number is complete. */
+function SamePerson({ businessId, mobile, confirmed, onConfirm }) {
+  const [found, setFound] = useState(null);
+  const v = cleanPhone(mobile);
+  useEffect(() => {
+    setFound(null);
+    if (!isPhone(v)) return undefined;
+    let on = true;
+    const t = setTimeout(() => {
+      Promise.resolve(checkBusinessPhone(v, { business_id: businessId })).then((res) => { if (on && res) setFound({ ...res, value: v }); }).catch(() => {});
+    }, 400);
+    return () => { on = false; clearTimeout(t); };
+  }, [v, businessId]);
+  if (!found || found.value !== v || found.available) return null;
+  if (!found.can_add_as_staff) return <Banner tone="red" text={found.message} />;
+  if (confirmed) return <Banner tone="green" text={`✅ Same person: ${found.staff_name}. Choose their roles for this business, then Add person.`} />;
+  return <View><Banner tone="amber" text={found.message} /><Btn label="Yes, same person" small onPress={() => onConfirm(found.staff_name)} /></View>;
+}
+
 export function BusinessesListScreen({ navigation }) {
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('');
@@ -279,15 +305,16 @@ export function BusinessesListScreen({ navigation }) {
                 {mine && mine.kind === 'add' ? (
                   <View style={{ marginTop: 8 }}>
                     <Section>Add a Sales/Service Person</Section>
-                    <Field label="Full name *" value={mine.full_name} onChangeText={(t) => setPanel({ ...mine, full_name: t })} />
-                    <Field label="Mobile phone number *" value={mine.mobile_number} placeholder="0712345678" keyboardType="phone-pad" onChangeText={(t) => setPanel({ ...mine, mobile_number: t })} />
+                    <Field label="Full name *" value={mine.full_name} editable={!mine.same_staff} onChangeText={(t) => setPanel({ ...mine, full_name: t })} />
+                    <Field label="Mobile phone number *" value={mine.mobile_number} placeholder="0712345678" keyboardType="phone-pad" onChangeText={(t) => setPanel({ ...mine, mobile_number: t, same_staff: false })} />
+                    <SamePerson businessId={b.id} mobile={mine.mobile_number} confirmed={mine.same_staff} onConfirm={(name) => setPanel({ ...mine, same_staff: true, full_name: name })} />
                     <Text style={s.label}>Business Purchases</Text>
                     <Choice value={mine.can_see_purchases} onChange={(v) => setPanel({ ...mine, can_see_purchases: v })} />
                     <Text style={s.label}>Business Expenses</Text>
                     <Choice value={mine.can_see_expenses} onChange={(v) => setPanel({ ...mine, can_see_expenses: v })} />
                     <View style={{ flexDirection: 'row', gap: 8 }}>
                       <Btn label="Add person" small disabled={!isPhone(mine.mobile_number) || mine.full_name.trim().length < 2}
-                        onPress={() => run(() => addBusinessUser(b.id, { full_name: mine.full_name.trim(), mobile_number: cleanPhone(mine.mobile_number), can_see_purchases: mine.can_see_purchases, can_see_expenses: mine.can_see_expenses }), `${mine.full_name.trim()} was added.`, () => setPanel(null))} />
+                        onPress={() => run(() => addBusinessUser(b.id, { full_name: mine.full_name.trim(), mobile_number: cleanPhone(mine.mobile_number), can_see_purchases: mine.can_see_purchases, can_see_expenses: mine.can_see_expenses, ...(mine.same_staff ? { same_staff: true } : {}) }), `${mine.full_name.trim()} was added.`, () => setPanel(null))} />
                       <Btn label="Cancel" kind="ghost" small onPress={() => setPanel(null)} />
                     </View>
                   </View>
@@ -300,6 +327,7 @@ export function BusinessesListScreen({ navigation }) {
                       <Text style={{ fontWeight: '700', color: C.ink }}>{u.full_name}  {u.role === 'OWNER' ? '👑 Owner' : ''}</Text>
                       <PhoneText value={u.mobile_number} />
                       <Hint>{u.role === 'OWNER' ? 'Business Owner' : 'Sales/Service Person'} · {USER_STATUS[u.status] || u.status}</Hint>
+                      {(u.also_in || []).length ? <Hint>Also in: {u.also_in.join(', ')}</Hint> : null}
                       <Hint>Purchases {u.purchases_allowed ? '✅' : '🚫'}{u.role === 'OWNER' ? ' always' : u.can_see_purchases === null ? ' same as business' : ' own choice'} · Expenses {u.expenses_allowed ? '✅' : '🚫'}{u.role === 'OWNER' ? ' always' : u.can_see_expenses === null ? ' same as business' : ' own choice'}</Hint>
                       {editing ? (
                         <View style={{ marginTop: 6 }}>
@@ -336,6 +364,22 @@ export function BusinessesListScreen({ navigation }) {
   );
 }
 
+// Items and Stock for one Sales/Service Person, set on the Owner's behalf: all off until switched on; the menus show only when the main switch is on.
+function AdminStockAccess({ user, itemList, onChange }) {
+  const a = user.stock_access || {};
+  const tick = ([key, label]) => (
+    <TouchableOpacity key={key} onPress={() => onChange(key, !a[key])} accessibilityRole="switch" accessibilityState={{ checked: !!a[key] }} accessibilityLabel={`${label} for ${user.full_name}`} style={{ paddingVertical: 7 }}>
+      <Text style={{ color: C.ink }}>{a[key] ? '☑' : '☐'} {label}</Text>
+    </TouchableOpacity>);
+  return (
+    <View style={{ marginTop: 6 }}>
+      {itemList ? tick(['items_stock', 'Items and Stock']) : null}
+      {itemList && a.items_stock ? <View style={{ marginLeft: 24 }}>{STOCK_MENU_CHOICES.map(tick)}</View> : null}
+      {EXTRA_ACCESS_CHOICES.map(tick)}
+    </View>
+  );
+}
+
 // ---------------------------------------------------------------------------------------------- Tile Permissions
 export function TilePermissionsScreen({ navigation }) {
   const [q, setQ] = useState('');
@@ -354,7 +398,7 @@ export function TilePermissionsScreen({ navigation }) {
           <Card key={b.id}>
             <Text style={{ fontSize: 16, fontWeight: '800', color: C.ink }}>{b.business_name}</Text>
             <Hint>{owner ? `${owner.full_name} (Owner) always sees both tiles.` : ''}</Hint>
-            <Hint>Sales/Service Persons always have Sell. Items, prices and stock are for the Owner only.</Hint>
+            <Hint>Sales/Service Persons always have Sell. Items and Stock is switched on menu by menu. Reports are for the Owner only.</Hint>
             <Text style={[s.label, { marginTop: 8 }]}>Sales/Service Persons see Business Purchases</Text>
             <Choice tri={false} value={!!b.sales_can_see_purchases} onChange={(v) => save(() => updateBusiness(b.id, { sales_can_see_purchases: v }), `Purchases default for ${b.business_name} saved.`)} />
             <Text style={s.label}>Sales/Service Persons see Business Expenses</Text>
@@ -366,6 +410,8 @@ export function TilePermissionsScreen({ navigation }) {
                 <Choice value={u.can_see_purchases} onChange={(v) => save(() => updateBusinessUser(b.id, u.id, { can_see_purchases: v }), `${u.full_name}: Purchases tile saved.`)} />
                 <Text style={s.label}>Expenses tile — now {u.expenses_allowed ? '✅ sees it' : '🚫 hidden'}</Text>
                 <Choice value={u.can_see_expenses} onChange={(v) => save(() => updateBusinessUser(b.id, u.id, { can_see_expenses: v }), `${u.full_name}: Expenses tile saved.`)} />
+                <AdminStockAccess user={u} itemList={!!b.sale_mode && b.sale_mode !== 'CALCULATOR'}
+                  onChange={(key, value) => save(() => updateBusinessUser(b.id, u.id, { permissions: { [key]: value } }), `${u.full_name}: saved.`)} />
               </View>
             ))}
             {!sellers.length ? <Hint>No Sales/Service Persons in this business yet.</Hint> : null}
